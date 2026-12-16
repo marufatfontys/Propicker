@@ -202,11 +202,10 @@ bool CloudSyncClient::parseSyncResponse(const String& resp, uint32_t nowMs) {
 
   String ordersPipe;
   if (extractJsonString(resp, "ordersPipe", ordersPipe)) {
-    size_t prevCount = state_.orders.size();
-    Storage::parseAndSaveOrdersPipe(ordersPipe, state_.orders);
-    if (state_.screen == ScreenMode::ModeSelect ||
-        state_.screen == ScreenMode::OrderQueue ||
-        state_.orders.size() != prevCount) {
+    static String lastOrdersPipe;
+    if (ordersPipe != lastOrdersPipe) {
+      lastOrdersPipe = ordersPipe;
+      Storage::parseAndSaveOrdersPipe(ordersPipe, state_.orders);
       state_.uiDirty = true;
     }
   }
@@ -225,26 +224,33 @@ bool CloudSyncClient::parseSyncResponse(const String& resp, uint32_t nowMs) {
 
     String tasksPipe;
     if (extractJsonString(resp, "activeTasksPipe", tasksPipe) && !tasksPipe.isEmpty()) {
-      int prevTaskId = state_.currentTask() ? state_.currentTask()->taskId : 0;
-      PickStage prevStage = state_.pickStage;
+      static String lastTasksPipe;
+      static int lastTasksOrderId = 0;
+      if (tasksPipe != lastTasksPipe || respOrderId != lastTasksOrderId || !state_.tasksLoadedForOrder) {
+        lastTasksPipe = tasksPipe;
+        lastTasksOrderId = respOrderId;
 
-      Storage::parseAndSaveTasksPipe(tasksPipe, state_.tasks);
-      state_.tasksLoadedForOrder = true;
+        int prevTaskId = state_.currentTask() ? state_.currentTask()->taskId : 0;
+        PickStage prevStage = state_.pickStage;
 
-      // Preserve current task & Location/Unit stage if still pending
-      bool restored = false;
-      for (size_t i = 0; i < state_.tasks.size(); ++i) {
-        if (state_.tasks[i].taskId == prevTaskId && state_.tasks[i].status == "pending") {
-          state_.currentTaskIndex = static_cast<int>(i);
-          state_.pickStage = prevStage;
-          restored = true;
-          break;
+        Storage::parseAndSaveTasksPipe(tasksPipe, state_.tasks);
+        state_.tasksLoadedForOrder = true;
+
+        // Preserve current task & Location/Unit stage if still pending
+        bool restored = false;
+        for (size_t i = 0; i < state_.tasks.size(); ++i) {
+          if (state_.tasks[i].taskId == prevTaskId && state_.tasks[i].status == "pending") {
+            state_.currentTaskIndex = static_cast<int>(i);
+            state_.pickStage = prevStage;
+            restored = true;
+            break;
+          }
         }
+        if (!restored) {
+          state_.selectNextPendingTask();
+        }
+        state_.uiDirty = true;
       }
-      if (!restored) {
-        state_.selectNextPendingTask();
-      }
-      state_.uiDirty = true;
     }
   }
 

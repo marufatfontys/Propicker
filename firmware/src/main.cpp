@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <WiFi.h>
 #include <esp_system.h>
 
 #include "cloud_sync.h"
@@ -451,6 +452,87 @@ void pollTouchActions(uint32_t nowMs) {
   }
 }
 
+String g_serialBuf;
+
+void pollSerialCommands(uint32_t nowMs) {
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
+    if (c == '\r') continue;
+    if (c != '\n') {
+      if (g_serialBuf.length() < 320) g_serialBuf += c;
+      continue;
+    }
+
+    String cmd = g_serialBuf;
+    g_serialBuf = "";
+    cmd.trim();
+    if (cmd.isEmpty()) continue;
+
+    if (cmd == "STATUS") {
+      Serial.printf("[STATUS] AP='%s' (%s) clients=%u | STA='%s' connected=%d IP=%s | URL='%s' | synced=%d\n",
+                    WiFi.softAPSSID().c_str(),
+                    WiFi.softAPIP().toString().c_str(),
+                    WiFi.softAPgetStationNum(),
+                    g_state.cloud.staSsid.c_str(),
+                    WiFi.status() == WL_CONNECTED ? 1 : 0,
+                    WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "-",
+                    g_state.cloud.cloudUrl.c_str(),
+                    g_state.isSynced(nowMs) ? 1 : 0);
+    } else if (cmd == "SCAN") {
+      Serial.println("[SCAN] Scanning 2.4 GHz Wi-Fi networks...");
+      int n = WiFi.scanNetworks(false, false);
+      Serial.printf("[SCAN] Found %d networks:\n", n);
+      for (int i = 0; i < n; ++i) {
+        Serial.printf("  %d: '%s' (%d dBm, ch %d)\n",
+                      i + 1, WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i));
+      }
+      WiFi.scanDelete();
+    } else if (cmd.startsWith("CFG|")) {
+      int p1 = cmd.indexOf('|', 4);
+      if (p1 > 4) {
+        String ssid = cmd.substring(4, p1);
+        int p2 = cmd.indexOf('|', p1 + 1);
+        String pass = (p2 > 0) ? cmd.substring(p1 + 1, p2) : cmd.substring(p1 + 1);
+        String url  = (p2 > 0) ? cmd.substring(p2 + 1) : g_state.cloud.cloudUrl;
+        ssid.trim();
+        url.trim();
+        while (url.endsWith("/")) url.remove(url.length() - 1);
+        if (url.isEmpty()) url = DEFAULT_CLOUD_URL;
+
+        g_state.cloud.staSsid = ssid;
+        if (!pass.isEmpty()) g_state.cloud.staPass = pass;
+        g_state.cloud.cloudUrl = url;
+        Storage::saveCloudConfig(g_state.cloud);
+        g_state.immediateCloudSyncRequested = true;
+        g_state.uiDirty = true;
+        Serial.printf("[CFG] Saved STA='%s' URL='%s'. Reconnecting...\n",
+                      g_state.cloud.staSsid.c_str(), g_state.cloud.cloudUrl.c_str());
+        g_cloudSync.reconnectSta();
+      } else {
+        Serial.println("[CFG] Usage: CFG|<ssid>|<pass>|<cloudUrl>");
+      }
+    } else if (cmd == "REBOOT") {
+      Serial.println("[SYS] Rebooting...");
+      delay(100);
+      ESP.restart();
+    } else if (cmd == "APTEST") {
+      WiFi.mode(WIFI_AP);
+      delay(150);
+      bool ok = WiFi.softAP(AP_SSID, AP_PASS, 11, 0, 4);
+      delay(150);
+      WiFi.setTxPower(WIFI_POWER_8_5dBm);
+      Serial.printf("[APTEST] WIFI_AP ch11 ok=%d SSID='%s' IP=%s TX=%d\n",
+                    ok ? 1 : 0, WiFi.softAPSSID().c_str(),
+                    WiFi.softAPIP().toString().c_str(),
+                    static_cast<int>(WiFi.getTxPower()));
+    } else if (cmd.startsWith("TX|")) {
+      int p = cmd.substring(3).toInt();
+      WiFi.setTxPower(static_cast<wifi_power_t>(p));
+      Serial.printf("[TX] Set TX=%d (actual=%d)\n", p, static_cast<int>(WiFi.getTxPower()));
+    }
+  }
+}
+
 }  // namespace
 
 void setup() {
@@ -471,6 +553,9 @@ void setup() {
   Storage::loadOrdersOrSeed(g_state.orders);
   Storage::loadMeta(g_state.unsyncedEvents, g_state.waveVersion);
   Storage::loadCloudConfig(g_state.cloud);
+  if (g_state.cloud.cloudUrl.isEmpty() && strlen(DEFAULT_CLOUD_URL) > 0) {
+    g_state.cloud.cloudUrl = DEFAULT_CLOUD_URL;
+  }
 
   g_display.begin(nowMs);
   g_touch.begin();
@@ -486,10 +571,12 @@ void setup() {
 }
 
 void loop() {
-  const uint32_t nowMs = millis();
+  uint32_t nowMs = millis();
 
+  pollSerialCommands(nowMs);
   g_webApi.handleClient();
   g_cloudSync.loop(nowMs);
+  nowMs = millis();  // Refresh after potentially blocking HTTPS sync so timers/sync checks stay accurate
   pollPhysicalButton(nowMs);
   pollTouchActions(nowMs);
 

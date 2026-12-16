@@ -1,6 +1,7 @@
 #include "web_api.h"
 
 #include <WiFi.h>
+#include <esp_wifi.h>
 
 #include "config.h"
 #include "storage.h"
@@ -30,16 +31,51 @@ void WebApiServer::setOnConfigUpdated(std::function<void()> callback) {
 }
 
 void WebApiServer::begin() {
+  WiFi.persistent(false);
   WiFi.mode(WIFI_AP_STA);
+  delay(100);
+  WiFi.setSleep(false);
+
+  wifi_country_t country = {"NL", 1, 13, 20, WIFI_COUNTRY_POLICY_MANUAL};
+  esp_err_t cErr = esp_wifi_set_country(&country);
+
+  bool apOk = WiFi.softAP(AP_SSID, AP_PASS, 6, 0, 4);
+  delay(100);
+
+  wifi_config_t apCfg;
+  memset(&apCfg, 0, sizeof(apCfg));
+  esp_wifi_get_config(WIFI_IF_AP, &apCfg);
+  apCfg.ap.channel = 6;
+  apCfg.ap.ssid_hidden = 0;
+  apCfg.ap.max_connection = 4;
+  apCfg.ap.beacon_interval = 100;
+  apCfg.ap.dtim_period = 1;
+  apCfg.ap.csa_count = 3;
+  apCfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+  apCfg.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+  apCfg.ap.pmf_cfg.capable = true;
+  apCfg.ap.pmf_cfg.required = false;
+  esp_err_t stopErr = esp_wifi_stop();
+  esp_err_t cfgErr  = esp_wifi_set_config(WIFI_IF_AP, &apCfg);
+  esp_err_t startErr = esp_wifi_start();
+  delay(150);
+  WiFi.setTxPower(WIFI_POWER_15dBm);
 
   IPAddress apIp(192, 168, 4, 1);
   IPAddress gateway(192, 168, 4, 1);
   IPAddress subnet(255, 255, 255, 0);
   WiFi.softAPConfig(apIp, gateway, subnet);
-  bool apOk = WiFi.softAP(AP_SSID, AP_PASS);
-  Serial.printf("[WiFi] SoftAP '%s' %s at IP %s\n",
-                AP_SSID, apOk ? "started" : "FAILED",
-                WiFi.softAPIP().toString().c_str());
+
+  wifi_config_t verify;
+  esp_wifi_get_config(WIFI_IF_AP, &verify);
+  Serial.printf("[WiFi] SoftAP '%s' ok=%d country=%d stop=%d cfg=%d start=%d | ch=%u hidden=%u dtim=%u auth=%d | IP=%s | TX=%d\n",
+                reinterpret_cast<const char*>(verify.ap.ssid), apOk ? 1 : 0,
+                static_cast<int>(cErr), static_cast<int>(stopErr),
+                static_cast<int>(cfgErr), static_cast<int>(startErr),
+                verify.ap.channel, verify.ap.ssid_hidden, verify.ap.dtim_period,
+                static_cast<int>(verify.ap.authmode),
+                WiFi.softAPIP().toString().c_str(),
+                static_cast<int>(WiFi.getTxPower()));
 
   server_.enableCORS(true);
   registerRoutes();

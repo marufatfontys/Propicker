@@ -120,6 +120,7 @@ struct AppState {
   bool isSynced(uint32_t nowMs) const {
     if (!hasEverSynced) return false;
     if (unsyncedEvents > 0) return false;
+    if (nowMs <= lastPollMs) return true;
     return (nowMs - lastPollMs) <= SYNC_LINK_TIMEOUT_MS;
   }
 

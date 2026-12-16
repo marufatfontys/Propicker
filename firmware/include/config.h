@@ -75,10 +75,10 @@ constexpr char AP_SSID[] = "ProGlove-Picker";
 constexpr char AP_PASS[] = "pick1234";
 
 // Optional STA credentials & Fontys EduCloud / Cloudflare Tunnel defaults
-// Can be left blank here and configured anytime at http://192.168.4.1/ (saved in LittleFS)
+// Can be left blank here and configured anytime at http://192.168.4.1/ (or USB Serial CFG|ssid|pass|url)
 constexpr char STA_SSID[]           = "";
 constexpr char STA_PASS[]           = "";
-constexpr char DEFAULT_CLOUD_URL[]  = "";  // e.g. "https://picker.yourdomain.com"
+constexpr char DEFAULT_CLOUD_URL[]  = "https://assist-jvc-feof-jumping.trycloudflare.com";
 constexpr char DEFAULT_DEVICE_KEY[] = "";  // Optional X-Device-Key matching server/.env
 
 // ============================================================================
@@ -86,9 +86,9 @@ constexpr char DEFAULT_DEVICE_KEY[] = "";  // Optional X-Device-Key matching ser
 // ============================================================================
 constexpr uint32_t SCAN_DUPLICATE_COOLDOWN_MS = 2000;  // Prevents double reads in GM65 Auto-Sensing mode
 constexpr uint32_t SCAN_FRAME_IDLE_MS         = 60;    // Completes UART barcode if scanner omits CR/LF
-constexpr uint32_t SYNC_LINK_TIMEOUT_MS       = 8000;  // Marks OFFLINE(N) after 8s without cloud/supervisor sync
-constexpr uint32_t CLOUD_SYNC_INTERVAL_MS     = 2500;  // Periodic HTTPS heartbeat/sync interval when STA is online
-constexpr uint32_t CLOUD_HTTP_TIMEOUT_MS      = 2500;
+constexpr uint32_t SYNC_LINK_TIMEOUT_MS       = 10000; // Marks OFFLINE(N) after 10s without cloud/supervisor sync
+constexpr uint32_t CLOUD_SYNC_INTERVAL_MS     = 3000;  // Periodic HTTPS heartbeat/sync interval when STA is online
+constexpr uint32_t CLOUD_HTTP_TIMEOUT_MS      = 3500;
 constexpr uint32_t FEEDBACK_BANNER_MS         = 2200;
 constexpr uint32_t BTN_DEBOUNCE_MS            = 220;
 constexpr uint32_t TOUCH_DEBOUNCE_MS          = 240;
