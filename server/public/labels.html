@@ -280,16 +280,19 @@
 
     function drawSymbol(canvas, bcid, text, opts = {}) {
       try {
-        bwipjs.toCanvas(canvas, {
+        const cfg = {
           bcid,
           text,
           scale: opts.scale || 3,
-          height: opts.height,
           includetext: Boolean(opts.includetext),
           backgroundcolor: 'FFFFFF',
           paddingwidth: 6,
           paddingheight: 6,
-        });
+        };
+        if (typeof opts.height === 'number' && Number.isFinite(opts.height)) {
+          cfg.height = opts.height;
+        }
+        bwipjs.toCanvas(canvas, cfg);
       } catch (err) {
         if (bcid === 'gs1datamatrix' && opts.fallbackText) {
           drawSymbol(canvas, 'datamatrix', opts.fallbackText, { ...opts, fallbackText: null });
