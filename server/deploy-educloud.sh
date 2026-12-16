@@ -74,7 +74,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=${RUN_USER}
-ExecStart=${CF_BIN} tunnel --no-autoupdate --url http://127.0.0.1:8000
+ExecStart=${CF_BIN} tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:8000
 Restart=always
 RestartSec=5
 
@@ -88,11 +88,14 @@ sudo systemctl restart picker-server.service
 sudo systemctl enable --now picker-tunnel.service
 sudo systemctl restart picker-tunnel.service
 
-echo "=== [5/5] Waiting for Cloudflare Tunnel public HTTPS URL ==="
+echo "=== [5/5] Waiting for Cloudflare Tunnel registration (HTTP/2) ==="
 TUNNEL_URL=""
-for _ in $(seq 1 20); do
-  TUNNEL_URL="$(journalctl -u picker-tunnel.service -n 50 --no-pager 2>/dev/null | grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' | tail -n 1 || true)"
-  if [ -n "$TUNNEL_URL" ]; then
+TUNNEL_READY=0
+for _ in $(seq 1 30); do
+  LOGS="$(journalctl -u picker-tunnel.service -n 60 --no-pager 2>/dev/null || true)"
+  TUNNEL_URL="$(echo "$LOGS" | grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' | tail -n 1 || true)"
+  if [ -n "$TUNNEL_URL" ] && echo "$LOGS" | grep -q "Registered tunnel connection"; then
+    TUNNEL_READY=1
     break
   fi
   sleep 1
@@ -100,9 +103,9 @@ done
 
 echo ""
 echo "======================================================================"
-echo "  DEPLOY COMPLETE!"
 echo "  Local API health: $(curl -sS http://127.0.0.1:8000/api/health || echo 'starting...')"
-if [ -n "$TUNNEL_URL" ]; then
+if [ "$TUNNEL_READY" -eq 1 ] && [ -n "$TUNNEL_URL" ]; then
+  echo "  DEPLOY COMPLETE! (Tunnel registered via HTTP/2)"
   echo ""
   echo "  LIVE DASHBOARD URL:   ${TUNNEL_URL}"
   echo "  QR / BARCODE SHEET:   ${TUNNEL_URL}/scan_sheet.html"
@@ -110,6 +113,8 @@ if [ -n "$TUNNEL_URL" ]; then
   echo "  Next: Join ESP32 Wi-Fi 'ProGlove-Picker' (pick1234), open"
   echo "        http://192.168.4.1/ and paste the LIVE DASHBOARD URL above."
 else
-  echo "  Tunnel is still starting. Run: bash ${SERVER_DIR}/show-url.sh"
+  echo "  WARNING: Tunnel did not finish registering yet."
+  echo "  Recent cloudflared logs:"
+  journalctl -u picker-tunnel.service -n 20 --no-pager || true
 fi
 echo "======================================================================"
