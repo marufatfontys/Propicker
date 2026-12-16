@@ -1,0 +1,17 @@
+{
+  "name": "picker-cloud-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Fontys EduCloud Node.js + Express + SQLite backend & static host for the Wearable Order-Picking Scanner.",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/server.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

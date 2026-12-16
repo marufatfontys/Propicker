@@ -1,0 +1,19 @@
+# OS & IDE
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# PlatformIO
+firmware/.pio/
+firmware/.vscode/
+
+# Flutter
+supervisor_app/.dart_tool/
+supervisor_app/build/
+supervisor_app/.flutter-plugins*
+
+# Node.js EduCloud Server
+server/node_modules/
+server/data/
+server/.env

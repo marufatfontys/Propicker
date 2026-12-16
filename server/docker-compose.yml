@@ -1,0 +1,30 @@
+services:
+  picker-server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    container_name: picker-server
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+      DB_PATH: "/app/data/picker.db"
+      WEB_DIR: "/app/public"
+      HEARTBEAT_TIMEOUT_MS: "${HEARTBEAT_TIMEOUT_MS:-8000}"
+      DEVICE_API_KEY: "${DEVICE_API_KEY:-}"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - picker_data:/app/data
+
+  # Named Cloudflare Tunnel (Zero Trust -> Networks -> Tunnels -> Token)
+  # Point your public hostname (e.g. picker.yourdomain.com) to: http://picker-server:8000
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: picker-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - picker-server
+
+volumes:
+  picker_data:
