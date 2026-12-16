@@ -38,20 +38,16 @@ void WebApiServer::begin() {
   WiFi.softAPConfig(apIp, gateway, subnet);
   bool apOk = WiFi.softAP(AP_SSID, AP_PASS);
   Serial.printf("[WiFi] SoftAP '%s' %s at IP %s\n",
-                AP_SSID,
-                apOk ? "started" : "FAILED",
+                AP_SSID, apOk ? "started" : "FAILED",
                 WiFi.softAPIP().toString().c_str());
 
-  // Built-in CORS header (Access-Control-Allow-Origin: *) for browser clients
   server_.enableCORS(true);
   registerRoutes();
   server_.begin();
-  Serial.println("[HTTP] REST API & SoftAP Setup Portal listening on http://192.168.4.1/");
+  Serial.println("[HTTP] SoftAP Setup Portal & REST API listening on http://192.168.4.1/");
 }
 
-void WebApiServer::handleClient() {
-  server_.handleClient();
-}
+void WebApiServer::handleClient() { server_.handleClient(); }
 
 void WebApiServer::sendOptionsPreflight() {
   server_.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -95,10 +91,10 @@ void WebApiServer::handleSetupPortalPage() {
   String syncBadge = synced ? "SYNCED" : ("OFFLINE (" + String(state_.unsyncedEvents) + " cached)");
 
   String html;
-  html.reserve(2600);
+  html.reserve(2800);
   html += F("<!DOCTYPE html><html><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<title>ProGlove Wristband Setup</title><style>"
+            "<title>PharmaPick Wristband Setup</title><style>"
             "body{font-family:-apple-system,system-ui,sans-serif;background:#0F172A;color:#F8FAFC;margin:0;padding:20px}"
             ".card{max-width:480px;margin:0 auto;background:#1E293B;border:1px solid #334155;border-radius:14px;padding:20px}"
             "h1{margin:0 0 6px;font-size:20px;color:#38BDF8}p{margin:0 0 14px;font-size:13px;color:#94A3B8}"
@@ -107,17 +103,18 @@ void WebApiServer::handleSetupPortalPage() {
             "input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#0F172A;color:#F8FAFC;font-size:14px}"
             "button{width:100%;margin-top:16px;padding:11px;border:none;border-radius:10px;background:#38BDF8;color:#0F172A;font-weight:700;font-size:14px;cursor:pointer}"
             "</style></head><body><div class='card'>"
-            "<h1>ProGlove Wristband Setup</h1>"
-            "<p>Configure Wi-Fi hotspot &amp; Fontys EduCloud Cloudflare Tunnel URL (saved to LittleFS).</p>"
+            "<h1>PharmaPick Wristband Setup</h1>"
+            "<p>Configure your 2.4 GHz Wi-Fi hotspot &amp; Fontys EduCloud Cloudflare Tunnel URL (saved in LittleFS).</p>"
             "<div class='stat'>");
   html += "<b>SoftAP:</b> " + String(AP_SSID) + " (" + WiFi.softAPIP().toString() + ")<br>";
   html += "<b>Wi-Fi STA:</b> " + htmlEscape(staBadge) + "<br>";
-  html += "<b>Sync State:</b> " + htmlEscape(syncBadge) + " | Wave v" + String(state_.waveVersion) + "</div>";
+  html += "<b>Sync State:</b> " + htmlEscape(syncBadge) + " | Picker: " +
+          htmlEscape(state_.activePicker.isEmpty() ? "Logged Out" : state_.activePicker) + "</div>";
   html += "<form method='POST' action='/api/config'>";
-  html += "<label>Wi-Fi Hotspot / STA SSID</label><input name='staSsid' placeholder='My Phone Hotspot' value='" + htmlEscape(state_.cloud.staSsid) + "'>";
+  html += "<label>2.4 GHz Wi-Fi / Hotspot SSID</label><input name='staSsid' placeholder='My Phone Hotspot' value='" + htmlEscape(state_.cloud.staSsid) + "'>";
   html += "<label>Wi-Fi Password</label><input type='password' name='staPass' placeholder='Leave blank to keep existing password'>";
-  html += "<label>EduCloud / Cloudflare Tunnel URL (blank = Direct SoftAP Mode)</label><input name='cloudUrl' placeholder='https://picker.yourdomain.com' value='" + htmlEscape(state_.cloud.cloudUrl) + "'>";
-  html += "<label>Optional Device API Key (X-Device-Key)</label><input name='deviceKey' placeholder='Optional shared secret' value='" + htmlEscape(state_.cloud.deviceKey) + "'>";
+  html += "<label>EduCloud / Cloudflare Tunnel URL</label><input name='cloudUrl' placeholder='https://xxxx.trycloudflare.com' value='" + htmlEscape(state_.cloud.cloudUrl) + "'>";
+  html += "<label>Optional Device API Key (X-Device-Key)</label><input name='deviceKey' placeholder='Optional' value='" + htmlEscape(state_.cloud.deviceKey) + "'>";
   html += F("<button type='submit'>Save &amp; Reconnect</button></form></div></body></html>");
 
   server_.send(200, "text/html", html);
@@ -141,16 +138,12 @@ void WebApiServer::handlePostConfig() {
   }
   if (server_.hasArg("staPass")) {
     String pass = server_.arg("staPass");
-    if (!pass.isEmpty()) {
-      state_.cloud.staPass = pass;
-    }
+    if (!pass.isEmpty()) state_.cloud.staPass = pass;
   }
   if (server_.hasArg("cloudUrl")) {
     String url = server_.arg("cloudUrl");
     url.trim();
-    while (url.endsWith("/")) {
-      url.remove(url.length() - 1);
-    }
+    while (url.endsWith("/")) url.remove(url.length() - 1);
     state_.cloud.cloudUrl = url;
   }
   if (server_.hasArg("deviceKey")) {
@@ -159,20 +152,9 @@ void WebApiServer::handlePostConfig() {
   }
 
   Storage::saveCloudConfig(state_.cloud);
-  // Reset waveVersion to 0 when cloud target changes so wristband pulls authoritative wave
-  if (state_.cloud.hasCloudUrl()) {
-    state_.waveVersion = 0;
-    Storage::saveMeta(state_.unsyncedEvents, state_.waveVersion);
-    state_.immediateCloudSyncRequested = true;
-  }
+  state_.immediateCloudSyncRequested = true;
   state_.uiDirty = true;
-
-  if (onConfigUpdated_) {
-    onConfigUpdated_();
-  }
-
-  Serial.printf("[Config] Saved STA='%s', cloudUrl='%s'\n",
-                state_.cloud.staSsid.c_str(), state_.cloud.cloudUrl.c_str());
+  if (onConfigUpdated_) onConfigUpdated_();
 
   server_.sendHeader("Location", "/");
   server_.send(303, "text/plain", "Saved! Reconnecting...");
@@ -180,35 +162,24 @@ void WebApiServer::handlePostConfig() {
 
 String WebApiServer::serializeTaskJson(const PickTask& t) const {
   String out;
-  out.reserve(160);
-  out += "{\"id\":\"";
-  out += Storage::jsonEscape(t.id);
-  out += "\",\"bin\":\"";
-  out += Storage::jsonEscape(t.bin);
-  out += "\",\"item\":\"";
-  out += Storage::jsonEscape(t.item);
-  out += "\",\"barcode\":\"";
-  out += Storage::jsonEscape(t.barcode);
-  out += "\",\"qtyReq\":";
-  out += String(t.qtyReq);
-  out += ",\"qtyPicked\":";
-  out += String(t.qtyPicked);
-  out += ",\"status\":\"";
-  out += Storage::jsonEscape(t.status);
+  out.reserve(180);
+  out += "{\"id\":"; out += String(t.taskId);
+  out += ",\"bin\":\""; out += Storage::jsonEscape(t.location);
+  out += "\",\"item\":\""; out += Storage::jsonEscape(t.name);
+  out += "\",\"barcode\":\""; out += Storage::jsonEscape(t.sku);
+  out += "\",\"gtin\":\""; out += Storage::jsonEscape(t.gtin);
+  out += "\",\"qtyReq\":"; out += String(t.qtyReq);
+  out += ",\"qtyPicked\":"; out += String(t.qtyPicked);
+  out += ",\"status\":\""; out += Storage::jsonEscape(t.status);
   out += "\"}";
   return out;
 }
 
 void WebApiServer::handleGetState() {
   const uint32_t nowMs = millis();
-  const bool wasSynced = state_.isSynced(nowMs);
-
   if (server_.hasArg("ts")) {
-    int64_t tsVal = strtoll(server_.arg("ts").c_str(), nullptr, 10);
-    state_.syncClock(tsVal, nowMs);
+    state_.syncClock(strtoll(server_.arg("ts").c_str(), nullptr, 10), nowMs);
   }
-
-  const int flushedCount = state_.unsyncedEvents;
   state_.lastPollMs = nowMs;
   state_.hasEverSynced = true;
   if (!state_.cloud.hasCloudUrl() && state_.unsyncedEvents != 0) {
@@ -216,45 +187,24 @@ void WebApiServer::handleGetState() {
     Storage::saveMeta(0, state_.waveVersion);
     state_.uiDirty = true;
   }
-  if (!wasSynced) {
-    state_.uiDirty = true;
-  }
 
   String json;
   json.reserve(2048);
-  json += "{\"currentTask\":";
-  const PickTask* current = state_.currentTask();
-  if (current) {
-    json += serializeTaskJson(*current);
-  } else {
-    json += "null";
-  }
-
-  json += ",\"currentIndex\":";
-  json += String(state_.currentIndex);
-  json += ",\"lastScanned\":\"";
-  json += Storage::jsonEscape(state_.lastScanned);
-  json += "\",\"unsyncedEvents\":";
-  json += String(state_.unsyncedEvents);
-  json += ",\"syncedEventsCount\":";
-  json += String(flushedCount);
-  json += ",\"uptimeMs\":";
-  json += String(nowMs);
-  json += ",\"apIp\":\"";
-  json += WiFi.softAPIP().toString();
+  json += "{\"activePicker\":\""; json += Storage::jsonEscape(state_.activePicker);
+  json += "\",\"activeMode\":\""; json += Storage::jsonEscape(state_.activeMode);
+  json += "\",\"activeOrderNumber\":\""; json += Storage::jsonEscape(state_.activeOrderNumber);
+  json += "\",\"lastScanned\":\""; json += Storage::jsonEscape(state_.lastScanned);
+  json += "\",\"unsyncedEvents\":"; json += String(state_.unsyncedEvents);
+  json += ",\"uptimeMs\":"; json += String(nowMs);
+  json += ",\"apIp\":\""; json += WiFi.softAPIP().toString();
   json += "\",\"staIp\":\"";
-  if (WiFi.status() == WL_CONNECTED) {
-    json += WiFi.localIP().toString();
-  }
+  if (WiFi.status() == WL_CONNECTED) json += WiFi.localIP().toString();
   json += "\",\"tasks\":[";
   for (size_t i = 0; i < state_.tasks.size(); ++i) {
-    if (i > 0) {
-      json += ',';
-    }
+    if (i > 0) json += ',';
     json += serializeTaskJson(state_.tasks[i]);
   }
-  json += "],\"events\":";
-  json += Storage::readEventsAsJsonArray();
+  json += "],\"events\":"; json += Storage::readEventsAsJsonArray();
   json += "}";
 
   server_.send(200, "application/json", json);
@@ -262,46 +212,34 @@ void WebApiServer::handleGetState() {
 
 void WebApiServer::handlePostTasks() {
   String body = server_.arg("plain");
-  std::vector<PickTask> updatedTasks;
-  if (!Storage::parseAndSaveTasksPayload(body, updatedTasks)) {
-    server_.send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to write /tasks.txt\"}");
+  std::vector<PickTask> updated;
+  if (!Storage::parseAndSaveTasksPipe(body, updated)) {
+    server_.send(500, "application/json", "{\"ok\":false}");
     return;
   }
-
-  state_.tasks = updatedTasks;
-  state_.selectFirstPendingOrZero();
+  state_.tasks = updated;
+  state_.tasksLoadedForOrder = true;
+  state_.selectNextPendingTask();
   state_.uiDirty = true;
-
-  String resp = "{\"ok\":true,\"count\":" + String(state_.tasks.size()) + "}";
-  server_.send(200, "application/json", resp);
-  Serial.printf("[API] POST /api/tasks saved %u tasks\n",
-                static_cast<unsigned>(state_.tasks.size()));
+  server_.send(200, "application/json", "{\"ok\":true,\"count\":" + String(state_.tasks.size()) + "}");
 }
 
 void WebApiServer::handlePostReset() {
-  for (auto& task : state_.tasks) {
-    task.qtyPicked = 0;
-    task.status = "PENDING";
+  for (auto& t : state_.tasks) {
+    t.qtyPicked = 0;
+    t.status = "pending";
   }
-  state_.currentIndex = 0;
-  state_.lastScanned = "";
+  state_.currentTaskIndex = 0;
+  state_.pickStage = PickStage::Location;
   Storage::saveTasks(state_.tasks);
   state_.uiDirty = true;
-
   server_.send(200, "application/json", "{\"ok\":true}");
-  Serial.println("[API] POST /api/reset reset all tasks to PENDING");
 }
 
 void WebApiServer::handlePostClearLogs() {
-  bool ok = Storage::clearEvents();
+  Storage::clearEvents();
   state_.unsyncedEvents = 0;
   Storage::saveMeta(0, state_.waveVersion);
   state_.uiDirty = true;
-
-  if (!ok) {
-    server_.send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to clear logs\"}");
-    return;
-  }
   server_.send(200, "application/json", "{\"ok\":true}");
-  Serial.println("[API] POST /api/clear_logs cleared /events.jsonl");
 }

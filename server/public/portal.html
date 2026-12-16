@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmaPick — Client Order Portal</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #0284c7;
+      --primary-hover: #0369a1;
+      --cold-bg: #e0f2fe;
+      --cold-fg: #0369a1;
+      --amb-bg: #fef3c7;
+      --amb-fg: #92400e;
+      --ok-bg: #dcfce7;
+      --ok-fg: #166534;
+      --err-bg: #fee2e2;
+      --err-fg: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .header-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: #e0f2fe;
+      color: #0284c7;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      font-weight: 800;
+    }
+    .brand h1 { margin: 0; font-size: 18px; }
+    .brand p { margin: 0; font-size: 12px; color: var(--muted); }
+    .nav-links { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav-btn {
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 7px 12px;
+      border-radius: 8px;
+    }
+    .nav-btn:hover { background: #e2e8f0; }
+
+    .layout {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .search {
+      flex: 1;
+      min-width: 200px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 14px;
+    }
+    .filter-row { display: flex; gap: 6px; }
+    .pill {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      padding: 7px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .pill.active {
+      background: var(--primary);
+      color: #ffffff;
+      border-color: var(--primary);
+    }
+
+    .prod-list { display: flex; flex-direction: column; gap: 10px; }
+    .prod-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 12px 14px;
+      background: #ffffff;
+    }
+    .prod-row.selected {
+      border-color: var(--primary);
+      background: #f0f9ff;
+    }
+    .prod-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .prod-meta {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge.cold { background: var(--cold-bg); color: var(--cold-fg); }
+    .badge.amb { background: var(--amb-bg); color: var(--amb-fg); }
+    .badge.exp { background: var(--err-bg); color: var(--err-fg); }
+    .badge.ok { background: var(--ok-bg); color: var(--ok-fg); }
+
+    .stepper {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .step-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .step-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .step-btn:hover:not(:disabled) { background: #e2e8f0; }
+    .qty-num {
+      min-width: 24px;
+      text-align: center;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cart-card { position: sticky; top: 84px; }
+    .cart-card h2 { margin: 0 0 4px; font-size: 17px; }
+    .cart-sub { margin: 0 0 14px; font-size: 12px; color: var(--muted); }
+    .cart-lines {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 280px;
+      overflow-y: auto;
+      margin-bottom: 14px;
+    }
+    .cart-line {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .split-banner {
+      background: #eff6ff;
+      border: 1px solid #93c5fd;
+      color: #1e40af;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+      margin-bottom: 14px;
+      line-height: 1.45;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    label {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    select {
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .place-btn {
+      width: 100%;
+      padding: 12px;
+      border: none;
+      border-radius: 10px;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .place-btn:hover:not(:disabled) { background: var(--primary-hover); }
+    .place-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .clear-btn {
+      width: 100%;
+      margin-top: 8px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: #ffffff;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .success-box {
+      background: var(--ok-bg);
+      border: 1px solid #86efac;
+      color: var(--ok-fg);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .success-box h3 { margin: 0 0 6px; font-size: 15px; }
+    .order-chip {
+      display: inline-block;
+      margin: 4px 6px 0 0;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      font-size: 13px;
+      border: 1px solid #86efac;
+    }
+    .error-box {
+      background: var(--err-bg);
+      border: 1px solid #fca5a5;
+      color: var(--err-fg);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon">Rx</div>
+        <div>
+          <h1>PharmaPick Client Order Portal</h1>
+          <p>Client-side pharmacy ordering — submitted orders land live in the Warehouse Queue &amp; ESP32 Wristband</p>
+        </div>
+      </div>
+      <div class="nav-links">
+        <a class="nav-btn" href="/labels.html">Printable Scan Labels</a>
+        <a class="nav-btn" href="/">Warehouse Supervisor Panel →</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="card">
+      <div class="controls">
+        <input id="search" class="search" type="search" placeholder="Search medicines by name or SKU (e.g. Paracetamol, Insulin, PHL-1001)..." />
+        <div class="filter-row">
+          <button class="pill active" data-filter="all" type="button">All</button>
+          <button class="pill" data-filter="ambient" type="button">Ambient</button>
+          <button class="pill" data-filter="cool" type="button">❄ Cold Chain</button>
+        </div>
+      </div>
+      <div id="prod-list" class="prod-list">Loading medicine catalog…</div>
+    </section>
+
+    <aside class="card cart-card">
+      <h2>Order Review</h2>
+      <p class="cart-sub">Select Group &amp; Category to set warehouse priority sorting.</p>
+
+      <div id="result-area"></div>
+      <div id="split-area"></div>
+      <div id="cart-lines" class="cart-lines"></div>
+
+      <div class="form-grid">
+        <div>
+          <label for="group-select">Group</label>
+          <select id="group-select"></select>
+        </div>
+        <div>
+          <label for="cat-select">Category</label>
+          <select id="cat-select"></select>
+        </div>
+      </div>
+
+      <button id="place-btn" class="place-btn" type="button" disabled>Place Pharmacy Order</button>
+      <button id="clear-btn" class="clear-btn" type="button" style="display:none;">Clear Cart</button>
+    </aside>
+  </main>
+
+  <script>
+    let products = [];
+    let groupCategories = {
+      Group1: ['standard', 'herhaal'],
+      Group2: ['standard', 'herhaal'],
+      Group3: ['d2p'],
+      Group4: ['schotpoort'],
+      Group5: ['red', 'black', 'blanco'],
+    };
+    const cart = new Map();
+    let modeFilter = 'all';
+    let searchQuery = '';
+
+    const prodListEl = document.getElementById('prod-list');
+    const cartLinesEl = document.getElementById('cart-lines');
+    const splitAreaEl = document.getElementById('split-area');
+    const resultAreaEl = document.getElementById('result-area');
+    const groupSelect = document.getElementById('group-select');
+    const catSelect = document.getElementById('cat-select');
+    const placeBtn = document.getElementById('place-btn');
+    const clearBtn = document.getElementById('clear-btn');
+
+    function populateGroups() {
+      groupSelect.innerHTML = Object.keys(groupCategories)
+        .map((g) => `<option value="${g}">${g}</option>`)
+        .join('');
+      populateCategories();
+    }
+
+    function populateCategories() {
+      const cats = groupCategories[groupSelect.value] || [];
+      catSelect.innerHTML = cats
+        .map((c) => `<option value="${c}">${c.toUpperCase()}</option>`)
+        .join('');
+    }
+
+    groupSelect.addEventListener('change', populateCategories);
+
+    function setQty(productId, next) {
+      if (next <= 0) cart.delete(productId);
+      else cart.set(productId, next);
+      renderProducts();
+      renderCart();
+    }
+
+    function renderProducts() {
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = products.filter((p) => {
+        if (modeFilter === 'ambient' && p.requiresColdChain) return false;
+        if (modeFilter === 'cool' && !p.requiresColdChain) return false;
+        if (!q) return true;
+        return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+      });
+
+      if (filtered.length === 0) {
+        prodListEl.innerHTML = '<p style="text-align:center;color:#64748b;padding:24px 0;">No medicines match your filter.</p>';
+        return;
+      }
+
+      prodListEl.innerHTML = filtered.map((p) => {
+        const qty = cart.get(p.id) || 0;
+        return `
+          <div class="prod-row ${qty > 0 ? 'selected' : ''}">
+            <div style="min-width:0;flex:1;">
+              <div class="prod-title">
+                <span>${p.name}</span>
+                ${p.requiresColdChain
+                  ? '<span class="badge cold">❄ Cold Chain</span>'
+                  : '<span class="badge amb">Ambient</span>'}
+                ${p.isExpired ? '<span class="badge exp">EXPIRED DEMO</span>' : ''}
+              </div>
+              <div class="prod-meta">${p.sku} · ${p.unit} · Loc ${p.locationBarcode} · Stock: ${p.stock}</div>
+            </div>
+            <div class="stepper">
+              <button class="step-btn" type="button" ${qty === 0 ? 'disabled' : ''} onclick="setQty(${p.id}, ${qty - 1})">−</button>
+              <span class="qty-num">${qty}</span>
+              <button class="step-btn" type="button" onclick="setQty(${p.id}, ${qty + 1})">+</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderCart() {
+      const byId = new Map(products.map((p) => [p.id, p]));
+      const lines = [...cart.entries()]
+        .map(([id, qty]) => ({ p: byId.get(id), qty }))
+        .filter((x) => x.p);
+
+      const hasAmb = lines.some((x) => !x.p.requiresColdChain);
+      const hasCold = lines.some((x) => x.p.requiresColdChain);
+
+      if (hasAmb && hasCold) {
+        splitAreaEl.innerHTML = `
+          <div class="split-banner">
+            <strong>Auto-Split Active:</strong> Your cart mixes Ambient and Cold-Chain items. Placing this order creates
+            two linked warehouse orders: <code>RX-…-A</code> (Ambient) and <code>RX-…-B</code> (Cold Chain).
+          </div>
+        `;
+      } else {
+        splitAreaEl.innerHTML = '';
+      }
+
+      if (lines.length === 0) {
+        cartLinesEl.innerHTML = '<p style="font-size:13px;color:#64748b;margin:4px 0 12px;">Your cart is empty. Use + to add medicines.</p>';
+        placeBtn.disabled = true;
+        clearBtn.style.display = 'none';
+        return;
+      }
+
+      const totalUnits = lines.reduce((sum, x) => sum + x.qty, 0);
+      cartLinesEl.innerHTML = lines.map(({ p, qty }) => `
+        <div class="cart-line">
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.name}</div>
+            <div style="font-size:11px;color:#64748b;font-family:monospace;">${p.sku} · ${p.requiresColdChain ? 'Cool' : 'Ambient'}</div>
+          </div>
+          <div style="font-weight:700;font-family:monospace;">×${qty}</div>
+        </div>
+      `).join('');
+
+      placeBtn.disabled = false;
+      placeBtn.textContent = `Place Pharmacy Order (${lines.length} line${lines.length === 1 ? '' : 's'}, ${totalUnits} unit${totalUnits === 1 ? '' : 's'})`;
+      clearBtn.style.display = 'block';
+    }
+
+    clearBtn.addEventListener('click', () => {
+      cart.clear();
+      resultAreaEl.innerHTML = '';
+      renderProducts();
+      renderCart();
+    });
+
+    placeBtn.addEventListener('click', async () => {
+      placeBtn.disabled = true;
+      placeBtn.textContent = 'Submitting order…';
+      resultAreaEl.innerHTML = '';
+
+      const items = [...cart.entries()].map(([productId, qty]) => ({ productId, qty }));
+      try {
+        const res = await fetch('/api/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items,
+            groupName: groupSelect.value,
+            category: catSelect.value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Could not place order');
+        }
+        cart.clear();
+        const chips = data.orders
+          .map((o) => `<span class="order-chip">${o.orderNumber} (${o.mode.toUpperCase()})</span>`)
+          .join('');
+        resultAreaEl.innerHTML = `
+          <div class="success-box">
+            <h3>Order Placed into Warehouse Queue!</h3>
+            <div style="font-size:12px;">${data.split ? 'Automatically split into Ambient & Cold-Chain orders:' : 'Assigned warehouse order number:'}</div>
+            <div style="margin-top:6px;">${chips}</div>
+          </div>
+        `;
+        await loadCatalog();
+      } catch (err) {
+        resultAreaEl.innerHTML = `<div class="error-box">${err.message}</div>`;
+      } finally {
+        renderCart();
+      }
+    });
+
+    document.getElementById('search').addEventListener('input', (e) => {
+      searchQuery = e.target.value;
+      renderProducts();
+    });
+
+    document.querySelectorAll('.pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        modeFilter = btn.dataset.filter;
+        renderProducts();
+      });
+    });
+
+    async function loadCatalog() {
+      try {
+        const res = await fetch('/api/products');
+        const data = await res.json();
+        products = data.products || [];
+        if (data.groupCategories) {
+          groupCategories = data.groupCategories;
+          if (!groupSelect.options.length) populateGroups();
+        }
+        renderProducts();
+        renderCart();
+      } catch (err) {
+        prodListEl.innerHTML = `<div class="error-box">Could not load catalog: ${err.message}</div>`;
+      }
+    }
+
+    populateGroups();
+    loadCatalog();
+  </script>
+</body>
+</html>

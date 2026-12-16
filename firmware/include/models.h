@@ -5,14 +5,47 @@
 
 #include "config.h"
 
+enum class ScreenMode {
+  Login,
+  ModeSelect,
+  OrderQueue,
+  BinGate,
+  PickRun,
+};
+
+enum class PickStage {
+  Location,
+  Unit,
+};
+
+struct EmployeeRecord {
+  String code;  // e.g. EMP-001
+  String name;  // e.g. M. Chen
+};
+
+struct OrderSummary {
+  int id = 0;
+  String orderNumber;
+  String groupName;
+  String category;
+  String mode;  // "ambient" or "cool"
+  int totalQty = 0;
+  int pickedQty = 0;
+  String binsCsv;
+  bool pickingActive = false;
+};
+
 struct PickTask {
-  String id;
-  String bin;
-  String item;
-  String barcode;
+  int taskId = 0;
+  String location;   // e.g. 1.1.1.1
+  String sku;        // e.g. PHL-1001
+  String gtin;       // 14-digit GS1 GTIN
+  String name;       // Medicine name
   int qtyReq = 1;
   int qtyPicked = 0;
-  String status = "PENDING";  // PENDING, DONE, EMPTY
+  String status = "pending";  // pending, picked, empty
+  String batchLot;
+  String expiryDate;
 };
 
 struct FeedbackBanner {
@@ -26,50 +59,72 @@ struct FeedbackBanner {
 struct CloudConfig {
   String staSsid;
   String staPass;
-  String cloudUrl;   // e.g. https://picker.yourdomain.com (blank = Direct SoftAP mode)
-  String deviceKey;  // optional X-Device-Key header
+  String cloudUrl;
+  String deviceKey;
 
-  bool hasCloudUrl() const {
-    return !cloudUrl.isEmpty();
-  }
+  bool hasCloudUrl() const { return !cloudUrl.isEmpty(); }
 };
 
 struct AppState {
+  ScreenMode screen = ScreenMode::Login;
+  PickStage pickStage = PickStage::Location;
+
+  // Logged-in picker & selected picking zone
+  String activePicker;
+  String activeEmployeeCode;
+  String activeMode;  // "ambient" or "cool"
+
+  // Cached catalog & queue from EduCloud (persisted in LittleFS for offline dead zones)
+  std::vector<EmployeeRecord> employees;
+  std::vector<String> validBins;
+  std::vector<OrderSummary> orders;
+  int queuePage = 0;
+
+  // Currently opened order & its tasks
+  int activeOrderId = 0;
+  String activeOrderNumber;
+  String activeOrderCategory;
+  String activeOrderBinsCsv;
   std::vector<PickTask> tasks;
-  int currentIndex = 0;
+  std::vector<String> pickedSerials;
+  int currentTaskIndex = 0;
+  bool tasksLoadedForOrder = false;
+
+  // Two-tap EMPTY safety confirmation
+  bool emptyConfirmArmed = false;
+  uint32_t emptyArmedUntilMs = 0;
+
+  // Auto-return to OrderQueue after order completion celebration
+  bool returnToQueuePending = false;
+  uint32_t returnToQueueAtMs = 0;
+
+  // Sync, clock, and dead-zone metadata
   String lastScanned;
   int unsyncedEvents = 0;
   uint32_t lastPollMs = 0;
   bool hasEverSynced = false;
 
-  // EduCloud sync metadata
   CloudConfig cloud;
   String bootId;
   uint32_t nextEventSeq = 1;
-  int waveVersion = 0;  // 0 on fresh cloud boot so wristband adopts server's waveVersion
+  int waveVersion = 0;
   bool immediateCloudSyncRequested = false;
 
-  // Clock calibration received via GET /api/state?ts=<epochSec> or EduCloud sync
   bool clockSynced = false;
   int64_t epochOffsetSec = 0;
+  String todayIso = "2026-12-16";
 
   FeedbackBanner feedback;
   bool uiDirty = true;
 
   bool isSynced(uint32_t nowMs) const {
-    if (!hasEverSynced) {
-      return false;
-    }
-    if (unsyncedEvents > 0) {
-      return false;
-    }
+    if (!hasEverSynced) return false;
+    if (unsyncedEvents > 0) return false;
     return (nowMs - lastPollMs) <= SYNC_LINK_TIMEOUT_MS;
   }
 
   int64_t currentEpochSec(uint32_t nowMs) const {
-    if (!clockSynced) {
-      return 0;
-    }
+    if (!clockSynced) return 0;
     return static_cast<int64_t>(nowMs / 1000UL) + epochOffsetSec;
   }
 
@@ -80,71 +135,95 @@ struct AppState {
     }
   }
 
+  std::vector<const OrderSummary*> ordersForActiveMode() const {
+    std::vector<const OrderSummary*> list;
+    for (const auto& o : orders) {
+      if (activeMode.isEmpty() || o.mode == activeMode) {
+        list.push_back(&o);
+      }
+    }
+    return list;
+  }
+
+  int countOrdersForMode(const String& m) const {
+    int count = 0;
+    for (const auto& o : orders) {
+      if (o.mode == m) count++;
+    }
+    return count;
+  }
+
+  bool isKnownBin(const String& code) const {
+    String upper = code;
+    upper.toUpperCase();
+    for (const auto& b : validBins) {
+      String bu = b;
+      bu.toUpperCase();
+      if (bu == upper) return true;
+    }
+    return false;
+  }
+
+  bool orderHasBin(const String& code) const {
+    if (activeOrderBinsCsv.isEmpty()) return false;
+    String upper = code;
+    upper.toUpperCase();
+    int start = 0;
+    while (start <= static_cast<int>(activeOrderBinsCsv.length())) {
+      int comma = activeOrderBinsCsv.indexOf(',', start);
+      String token = (comma < 0) ? activeOrderBinsCsv.substring(start)
+                                 : activeOrderBinsCsv.substring(start, comma);
+      token.trim();
+      token.toUpperCase();
+      if (token == upper) return true;
+      if (comma < 0) break;
+      start = comma + 1;
+    }
+    return false;
+  }
+
+  bool hasSerial(const String& serial) const {
+    for (const auto& s : pickedSerials) {
+      if (s == serial) return true;
+    }
+    return false;
+  }
+
   const PickTask* currentTask() const {
-    if (tasks.empty()) {
+    if (tasks.empty() || currentTaskIndex < 0 ||
+        currentTaskIndex >= static_cast<int>(tasks.size())) {
       return nullptr;
     }
-    if (currentIndex < 0 || currentIndex >= static_cast<int>(tasks.size())) {
-      return nullptr;
-    }
-    return &tasks[static_cast<size_t>(currentIndex)];
+    return &tasks[static_cast<size_t>(currentTaskIndex)];
   }
 
   PickTask* currentTaskMutable() {
-    if (tasks.empty()) {
+    if (tasks.empty() || currentTaskIndex < 0 ||
+        currentTaskIndex >= static_cast<int>(tasks.size())) {
       return nullptr;
     }
-    if (currentIndex < 0 || currentIndex >= static_cast<int>(tasks.size())) {
-      return nullptr;
-    }
-    return &tasks[static_cast<size_t>(currentIndex)];
+    return &tasks[static_cast<size_t>(currentTaskIndex)];
   }
 
-  void selectFirstPendingOrZero() {
-    if (tasks.empty()) {
-      currentIndex = 0;
-      return;
-    }
+  bool selectNextPendingTask() {
     for (size_t i = 0; i < tasks.size(); ++i) {
-      if (tasks[i].status == "PENDING") {
-        currentIndex = static_cast<int>(i);
-        return;
+      if (tasks[i].status == "pending") {
+        currentTaskIndex = static_cast<int>(i);
+        pickStage = PickStage::Location;
+        emptyConfirmArmed = false;
+        return true;
       }
     }
-    currentIndex = 0;
+    return false;
   }
 
-  void advanceToNextPending() {
-    if (tasks.empty()) {
-      currentIndex = 0;
-      return;
-    }
-    const size_t n = tasks.size();
-    for (size_t step = 1; step <= n; ++step) {
-      size_t idx = (static_cast<size_t>(currentIndex) + step) % n;
-      if (tasks[idx].status == "PENDING") {
-        currentIndex = static_cast<int>(idx);
-        return;
-      }
-    }
-    // All tasks completed or marked EMPTY — stay on valid index
-    currentIndex = (currentIndex + 1) % static_cast<int>(n);
-  }
-
-  void cycleNextTask() {
-    if (tasks.empty()) {
-      currentIndex = 0;
-      return;
-    }
-    currentIndex = (currentIndex + 1) % static_cast<int>(tasks.size());
-  }
-
-  void showFeedback(const String& title, const String& detail, uint16_t bgColor, uint32_t nowMs) {
+  void showFeedback(const String& title, const String& detail, uint16_t bgColor, uint32_t nowMs,
+                    uint32_t durationMs = FEEDBACK_BANNER_MS) {
     feedback.active = true;
     feedback.title = title;
     feedback.detail = detail;
     feedback.bgColor = bgColor;
-    feedback.expiresAtMs = nowMs + FEEDBACK_BANNER_MS;
+    feedback.expiresAtMs = nowMs + durationMs;
     uiDirty = true;
   }
 };

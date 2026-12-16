@@ -1,0 +1,1 @@
+void openExternalPath(String url) {}

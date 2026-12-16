@@ -2,16 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createApp } from '../src/app.js';
-import { PickerDatabase } from '../src/db.js';
+import { PharmaPickDatabase } from '../src/db.js';
+import { buildGs1String } from '../src/gs1.js';
 
-async function startTestServer(options = {}) {
-  const db = new PickerDatabase(':memory:');
-  const app = createApp({
-    db,
-    webDir: null,
-    deviceApiKey: options.deviceApiKey || '',
-    heartbeatTimeoutMs: options.heartbeatTimeoutMs ?? 5000,
-  });
+async function startTestServer() {
+  const db = new PharmaPickDatabase(':memory:');
+  const app = createApp({ db, webDir: null, heartbeatTimeoutMs: 5000 });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -29,102 +25,101 @@ async function startTestServer(options = {}) {
   };
 }
 
-test('seeds default wave, syncs dead-zone burst with deduplication, and detects waveVersion updates', async () => {
-  const srv = await startTestServer({ deviceApiKey: 'secret-123' });
+test('Order Portal cold/ambient split, GS1 pack validation, expiry & duplicate rejection, and ESP32 dead-zone sync', async () => {
+  const srv = await startTestServer();
   try {
-    // 1. Initial state before wristband connects -> deviceConnected is false
-    const res1 = await fetch(`${srv.baseUrl}/api/state`);
-    assert.equal(res1.status, 200);
-    const s1 = await res1.json();
-    assert.equal(s1.serverMode, 'cloud');
-    assert.equal(s1.deviceConnected, false);
-    assert.equal(s1.tasks.length, 4);
-    assert.equal(s1.waveVersion, 1);
-
-    // 2. Rejects unauthorized device sync when DEVICE_API_KEY is set
-    const unauth = await fetch(`${srv.baseUrl}/api/device/sync`, {
+    // 1. Place mixed Ambient + Cold-Chain order -> auto-splits into -A and -B
+    const placeRes = await fetch(`${srv.baseUrl}/api/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bootId: 'boot-A', waveVersion: 1 }),
+      body: JSON.stringify({
+        groupName: 'Group1',
+        category: 'standard',
+        items: [
+          { productId: 1, qty: 1 }, // Ambient Paracetamol
+          { productId: 15, qty: 1 }, // Cold-chain Insulin
+        ],
+      }),
     });
-    assert.equal(unauth.status, 401);
+    assert.equal(placeRes.status, 200);
+    const placed = await placeRes.json();
+    assert.equal(placed.ok, true);
+    assert.equal(placed.split, true);
+    assert.equal(placed.orders.length, 2);
+    assert.match(placed.orders[0].orderNumber, /-A$/);
+    assert.match(placed.orders[1].orderNumber, /-B$/);
 
-    // 3. Wristband reconnects after dead zone with 2 offline events + progress
-    const syncPayload = {
-      bootId: 'boot-A',
-      waveVersion: 1,
-      currentIndex: 1,
-      lastScanned: 'SKU-1001',
-      uptimeMs: 32000,
-      apIp: '192.168.4.1',
-      staIp: '172.20.10.4',
-      tasks: [
-        { id: 'T-101', qtyPicked: 2, status: 'DONE' },
-      ],
-      newEvents: [
-        { seq: 1, type: 'PICKED', taskId: 'T-101', bin: 'A-01-04', item: 'M8 Hex Bolt Pack', barcode: 'SKU-1001', detail: 'Qty 1/2', epochSec: 1765890001, uptimeMs: 12000, offline: true },
-        { seq: 2, type: 'PICKED', taskId: 'T-101', bin: 'A-01-04', item: 'M8 Hex Bolt Pack', barcode: 'SKU-1001', detail: 'Qty 2/2 (Task DONE)', epochSec: 1765890005, uptimeMs: 16000, offline: true },
-      ],
-    };
+    const ambOrderId = placed.orders[0].id;
 
+    // 2. Claim packing bin PCK-BIN-001
+    const binRes = await fetch(`${srv.baseUrl}/api/orders/${ambOrderId}/assign-bin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ binCode: 'PCK-BIN-001', picker: 'M. Chen' }),
+    });
+    assert.equal(binRes.status, 200);
+
+    // 3. Get pick run & confirm valid GS1 pack scan
+    const run = await (await fetch(`${srv.baseUrl}/api/orders/${ambOrderId}/pick-run`)).json();
+    assert.equal(run.tasks.length, 1);
+    const task = run.tasks[0];
+
+    // Expired GS1 pack must be rejected
+    const expiredGs1 = buildGs1String(task.gtin, '2024-01-31', 'LOT-OLD', 'SN-EXP-01');
+    const expRes = await fetch(`${srv.baseUrl}/api/tasks/${task.id}/confirm-pick`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scannedLocation: task.locationBarcode, scannedSku: expiredGs1 }),
+    });
+    assert.equal(expRes.status, 400);
+    const expData = await expRes.json();
+    assert.match(expData.error, /Expired pack/i);
+
+    // Valid GS1 pack completes order & records recall trail
+    const validGs1 = buildGs1String(task.gtin, '2028-06-30', task.batchLot, 'SN-LIVE-9001');
+    const okRes = await fetch(`${srv.baseUrl}/api/tasks/${task.id}/confirm-pick`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scannedLocation: task.locationBarcode, scannedSku: validGs1 }),
+    });
+    assert.equal(okRes.status, 200);
+    const okData = await okRes.json();
+    assert.equal(okData.orderStatus, 'completed');
+
+    // 4. ESP32 wristband dead-zone sync uploads offline events & receives pipe snapshots
     const syncRes = await fetch(`${srv.baseUrl}/api/device/sync`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Device-Key': 'secret-123',
-      },
-      body: JSON.stringify(syncPayload),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bootId: 'esp32-test',
+        activePicker: 'M. Chen',
+        activeMode: 'ambient',
+        activeOrderId: placed.orders[1].id,
+        newEvents: [
+          {
+            seq: 1,
+            type: 'LOGIN',
+            picker: 'M. Chen',
+            barcode: 'EMP-001',
+            detail: 'Logged in via Employee QR',
+            offline: true,
+          },
+        ],
+      }),
     });
-    assert.equal(syncRes.status, 200);
     const syncData = await syncRes.json();
     assert.equal(syncData.ok, true);
-    assert.equal(syncData.updateTasks, false);
-    assert.equal(syncData.insertedEvents, 2);
+    assert.ok(syncData.employeesPipe.includes('EMP-001|M. Chen'));
+    assert.ok(syncData.binsPipe.includes('PCK-BIN-001'));
+    assert.ok(syncData.activeTasksPipe.length > 0);
 
-    // 4. Retrying the exact same burst does NOT duplicate events
-    const retryRes = await fetch(`${srv.baseUrl}/api/device/sync`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Device-Key': 'secret-123',
-      },
-      body: JSON.stringify(syncPayload),
-    });
-    const retryData = await retryRes.json();
-    assert.equal(retryData.insertedEvents, 0);
-
-    // 5. Supervisor polls /api/state -> sees deviceConnected=true, DONE task, 2 events
-    const s2 = await (await fetch(`${srv.baseUrl}/api/state`)).json();
-    assert.equal(s2.deviceConnected, true);
-    assert.equal(s2.tasks[0].status, 'DONE');
-    assert.equal(s2.tasks[0].qtyPicked, 2);
-    assert.equal(s2.events.length, 2);
-    assert.equal(s2.syncedEventsCount, 2);
-    assert.equal(s2.lastSyncBurstId, 1);
-
-    // 6. Supervisor pushes new pipe-delimited wave -> waveVersion bumps to 2
-    const pushRes = await fetch(`${srv.baseUrl}/api/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: 'T-201|Z-09-01|Laser Sensor|SKU-7777|1|0|PENDING',
-    });
-    const pushData = await pushRes.json();
-    assert.equal(pushData.ok, true);
-    assert.equal(pushData.waveVersion, 2);
-
-    // 7. Next wristband sync with old waveVersion=1 receives updateTasks=true + tasksPipe
-    const syncRes2 = await fetch(`${srv.baseUrl}/api/device/sync`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Device-Key': 'secret-123',
-      },
-      body: JSON.stringify({ bootId: 'boot-A', waveVersion: 1, newEvents: [] }),
-    });
-    const syncData2 = await syncRes2.json();
-    assert.equal(syncData2.updateTasks, true);
-    assert.equal(syncData2.waveVersion, 2);
-    assert.equal(syncData2.tasksPipe, 'T-201|Z-09-01|Laser Sensor|SKU-7777|1|0|PENDING');
+    // 5. Monitor snapshot exposes KPIs, productivity buckets, inventory, and device online
+    const mon = await (await fetch(`${srv.baseUrl}/api/monitor`)).json();
+    assert.equal(mon.device.connected, true);
+    assert.equal(mon.device.activePicker, 'M. Chen');
+    assert.equal(mon.productivity.length, 8);
+    assert.equal(mon.inventory.length, 20);
+    assert.ok(mon.completedOrders.some((o) => o.packs.some((p) => p.serial === 'SN-LIVE-9001')));
   } finally {
     await srv.close();
   }

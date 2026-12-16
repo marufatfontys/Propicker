@@ -46,8 +46,9 @@ bool BarcodeScanner::pollBarcode(String& outCode, uint32_t nowMs) {
       continue;
     }
 
-    if (c >= 0x20 && c <= 0x7E) {
-      if (buffer_.length() < 128) {
+    // Preserve printable ASCII AND GS1 FNC1 Group Separator (0x1D)
+    if ((c >= 0x20 && c <= 0x7E) || c == 0x1D) {
+      if (buffer_.length() < 160) {
         buffer_ += c;
       }
       lastByteMs_ = nowMs;

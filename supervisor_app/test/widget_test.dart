@@ -1,105 +1,54 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:picker_supervisor/controllers/dashboard_controller.dart';
-import 'package:picker_supervisor/models/picker_models.dart';
-import 'package:picker_supervisor/screens/dashboard_screen.dart';
-import 'package:picker_supervisor/services/mock_wristband_engine.dart';
+import 'package:picker_supervisor/controllers/monitor_controller.dart';
+import 'package:picker_supervisor/models/pharma_models.dart';
+import 'package:picker_supervisor/screens/monitor_screen.dart';
 import 'package:picker_supervisor/theme/app_theme.dart';
+import 'package:picker_supervisor/utils/gs1_parser.dart';
 
 void main() {
-  group('PickTask & CSV serialization', () {
-    test('serializes tasks to ESP32 pipe-delimited /tasks.txt format', () {
-      const task = PickTask(
-        id: 'T-101',
-        bin: 'A-01-04',
-        item: 'Bolt | M8',
-        barcode: 'SKU-1001',
-        qtyReq: 3,
-        qtyPicked: 1,
-        status: TaskStatus.pending,
-      );
-      expect(
-        task.toPipeLine(),
-        'T-101|A-01-04|Bolt / M8|SKU-1001|3|1|PENDING',
-      );
+  group('GS1 DataMatrix parser & Audit CSV', () {
+    test('parses GS1 DataMatrix with and without FNC1 separator', () {
+      const withGs = ']d201095060000000181728063010LOT-2701-A\x1D21SN-9001';
+      final p1 = Gs1Parser.parse(withGs);
+      expect(p1, isNotNull);
+      expect(p1!.gtin, '09506000000018');
+      expect(p1.expiry, '2028-06-30');
+      expect(p1.batch, 'LOT-2701-A');
+      expect(p1.serial, 'SN-9001');
+      expect(Gs1Parser.isExpired(p1.expiry), isFalse);
+
+      const withoutGs = '01095060000001481725103110LOT-2409-EXP21SN-EXP1';
+      final p2 = Gs1Parser.parse(withoutGs);
+      expect(p2, isNotNull);
+      expect(p2!.expiry, '2025-10-31');
+      expect(p2.batch, 'LOT-2409-EXP');
+      expect(p2.serial, 'SN-EXP1');
+      expect(Gs1Parser.isExpired(p2.expiry), isTrue);
     });
 
-    test('escapes CSV fields with commas and quotes properly', () {
-      final csv = buildAuditLogCsv(const [
-        ScanEvent(
-          type: ScanEventType.emptyBin,
-          taskId: 'T-102',
-          bin: 'B-02-01',
-          item: 'Sensor, "24V"',
-          barcode: 'SKU-2044',
-          detail: 'Flagged empty, needs restock',
-          epochSec: 1760000000,
+    test('escapes CSV fields properly', () {
+      final csv = buildAuditCsv(const [
+        AuditEvent(
+          type: 'PICKED',
+          orderNumber: 'RX-1001',
+          bin: '1.1.1.1',
+          item: 'Paracetamol, "500mg"',
+          barcode: 'SN-1',
+          detail: 'Qty 1/2',
+          picker: 'M. Chen',
+          epochSec: 1765890000,
           uptimeMs: 5000,
           offline: true,
         ),
       ]);
-
-      expect(csv, contains('Timestamp,Status,Task ID,Bin,Item,Barcode,Detail'));
-      expect(csv, contains('"Sensor, ""24V"""'));
-      expect(csv, contains('"Flagged empty, needs restock"'));
-      expect(csv, contains(',YES,5000'));
+      expect(csv, contains('"Paracetamol, ""500mg"""'));
+      expect(csv, contains(',YES'));
     });
   });
 
-  group('MockWristbandEngine dead-zone caching & resync', () {
-    test('buffers events in dead zone and burst-syncs upon reconnect', () {
-      final engine = MockWristbandEngine();
-      final initial = engine.pollState();
-      expect(initial.tasks.length, 5);
-      expect(initial.events.length, 1);
-
-      // Enter dead zone
-      engine.setDeadZone(true);
-      expect(() => engine.pollState(), throwsException);
-
-      // Perform offline actions on the simulated wristband
-      engine.simulateValidScan(); // Completes T-101 (2/2) and advances to T-102
-      engine.simulateWrongScan();
-      engine.simulateEmptyBin(); // Marks T-102 EMPTY and advances to T-103
-
-      expect(engine.bufferedOfflineEvents, 3);
-
-      // Exit dead zone — next poll returns all buffered events & resets count
-      engine.setDeadZone(false);
-      final synced = engine.pollState();
-      expect(synced.syncedEventsCount, 3);
-      expect(synced.unsyncedEvents, 0);
-      expect(synced.events.length, 4);
-      expect(synced.events.where((e) => e.offline).length, 3);
-      expect(synced.tasks[0].status, TaskStatus.done);
-      expect(synced.tasks[1].status, TaskStatus.empty);
-      expect(synced.currentTask?.id, 'T-103');
-    });
-  });
-
-  group('Cloud ServerMode parsing', () {
-    test('parses EduCloud heartbeat and burst-sync metadata', () {
-      final state = ScannerState.fromJson({
-        'serverMode': 'cloud',
-        'deviceConnected': false,
-        'deviceLastSeenSecAgo': 15,
-        'waveVersion': 3,
-        'lastSyncBurstId': 2,
-        'syncedEventsCount': 4,
-        'tasks': const [],
-        'events': const [],
-      });
-      expect(state.isCloudServer, isTrue);
-      expect(state.deviceConnected, isFalse);
-      expect(state.deviceLastSeenSecAgo, 15);
-      expect(state.waveVersion, 3);
-      expect(state.lastSyncBurstId, 2);
-      expect(state.syncedEventsCount, 4);
-    });
-  });
-
-  group('DashboardScreen widget flow', () {
-    testWidgets('supports Demo Mode, simulator actions, and Dead Zone toggle', (
+  group('MonitorScreen full monitoring tabs', () {
+    testWidgets('renders Order Queue, Productivity Graph, Ongoing, Completed, and Stock tabs in Demo Mode', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1440, 1024);
@@ -107,44 +56,39 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final controller = DashboardController(autoStartPolling: false);
-      addTearDown(controller.dispose);
+      final ctrl = MonitorController(autoStartPolling: false);
+      addTearDown(ctrl.dispose);
 
       await tester.pumpWidget(
         MaterialApp(
           theme: buildSupervisorTheme(),
-          home: DashboardScreen(controller: controller),
+          home: MonitorScreen(controller: ctrl),
         ),
       );
 
-      expect(find.text('Picker Supervisor'), findsOneWidget);
-      expect(find.text('DEAD ZONE — CACHING LOCALLY'), findsOneWidget);
-      expect(find.text('Wave Progress'), findsOneWidget);
-      expect(find.text('Active Bin'), findsOneWidget);
+      expect(find.text('PharmaPick Supervisor'), findsOneWidget);
+      expect(find.text('Picking Productivity (Products / Hour)'), findsOneWidget);
+      expect(find.text('Live Order Queue'), findsOneWidget);
 
-      // Enable Demo / Mock Mode
+      // Enable Demo Mode
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
 
-      expect(find.text('SCANNER SYNCED'), findsOneWidget);
-      expect(find.text('Virtual Wristband Simulator (Demo Mode)'), findsOneWidget);
-      expect(find.text('A-01-04'), findsWidgets);
+      expect(find.textContaining('WRISTBAND SYNCED'), findsOneWidget);
+      expect(find.text('RX-1001'), findsWidgets);
 
-      // Toggle simulated dead zone ON
-      await tester.tap(find.text('Simulate Dead Zone'));
+      // Switch to Completed & Audit tab
+      await tester.tap(find.text('Completed & Audit Log'));
       await tester.pumpAndSettle();
-      expect(find.text('DEAD ZONE — CACHING LOCALLY'), findsOneWidget);
+      expect(find.text('Completed Picks & GS1 Recall Audit Trail'), findsOneWidget);
+      expect(find.text('RX-1000'), findsWidgets);
 
-      // Simulate a valid scan while offline
-      await tester.tap(find.text('Valid Scan'));
+      // Switch to Stock & Packing Bins tab
+      await tester.tap(find.text('Stock & Packing Bins'));
       await tester.pumpAndSettle();
-      expect(find.text('DEAD ZONE — CACHING LOCALLY (1)'), findsOneWidget);
-
-      // Exit dead zone & burst-sync
-      await tester.tap(find.text('Exit Dead Zone & Sync (1)'));
-      await tester.pumpAndSettle();
-      expect(find.text('SCANNER SYNCED'), findsOneWidget);
-      expect(find.textContaining('Reconnected: synced 1 cached'), findsOneWidget);
+      expect(find.textContaining('Medicine Stock & Expiry Tracking'), findsOneWidget);
+      expect(find.text('EXPIRED'), findsOneWidget);
+      expect(find.text('LOW STOCK'), findsOneWidget);
     });
   });
 }

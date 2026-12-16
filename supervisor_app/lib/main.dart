@@ -1,22 +1,22 @@
 import 'package:flutter/material.dart';
 
-import 'screens/dashboard_screen.dart';
+import 'screens/monitor_screen.dart';
 import 'theme/app_theme.dart';
 
 void main() {
-  runApp(const PickerSupervisorApp());
+  runApp(const PharmaPickSupervisorApp());
 }
 
-class PickerSupervisorApp extends StatelessWidget {
-  const PickerSupervisorApp({super.key});
+class PharmaPickSupervisorApp extends StatelessWidget {
+  const PharmaPickSupervisorApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Picker Supervisor',
+      title: 'PharmaPick Supervisor Monitor',
       debugShowCheckedModeBanner: false,
       theme: buildSupervisorTheme(),
-      home: const DashboardScreen(),
+      home: const MonitorScreen(),
     );
   }
 }

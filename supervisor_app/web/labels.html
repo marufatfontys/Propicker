@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmaPick — Printable &amp; Screen-Scannable Labels (GS1 DataMatrix, QR &amp; Code 128)</title>
+  <script src="/vendor/bwip-js-min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --border: #334155;
+      --accent: #38bdf8;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+    }
+    header {
+      max-width: 1260px;
+      margin: 0 auto 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    header h1 { margin: 0 0 4px; font-size: 20px; }
+    header p { margin: 0; font-size: 13px; color: var(--muted); }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn.primary { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+    .tabs {
+      max-width: 1260px;
+      margin: 0 auto 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .tab {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tab.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+
+    section {
+      max-width: 1260px;
+      margin: 0 auto 28px;
+    }
+    section h2 {
+      font-size: 17px;
+      margin: 0 0 6px;
+      color: var(--accent);
+    }
+    section .sec-sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0 0 14px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+      gap: 14px;
+    }
+    .grid.compact {
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    }
+    .label-card {
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 12px;
+      border: 2px solid #cbd5e1;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 8px;
+      break-inside: avoid;
+    }
+    .label-card.expired { border-color: #ef4444; background: #fff5f5; }
+    .label-title { font-weight: 700; font-size: 14px; line-height: 1.25; }
+    .label-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: 0.5px;
+    }
+    .label-meta {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #475569;
+      line-height: 1.45;
+      word-break: break-all;
+    }
+    .pill-mini {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+    .pill-mini.cold { background: #e0f2fe; color: #0369a1; }
+    .pill-mini.amb { background: #fef3c7; color: #92400e; }
+    .pill-mini.exp { background: #fee2e2; color: #b91c1c; }
+    .pill-mini.emp { background: #dcfce7; color: #166534; }
+    .canvas-wrap {
+      background: #ffffff;
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      cursor: pointer;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 84px;
+    }
+    .canvas-wrap canvas { display: block; max-width: 100%; height: auto; }
+    .card-btns {
+      display: flex;
+      gap: 6px;
+      width: 100%;
+      margin-top: auto;
+    }
+    .card-btn {
+      flex: 1;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 6px 8px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .card-btn:hover { background: #e2e8f0; }
+
+    #modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.92);
+      z-index: 999;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    #modal.open { display: flex; }
+    .modal-card {
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 18px;
+      padding: 28px 34px;
+      max-width: 520px;
+      width: 100%;
+      text-align: center;
+    }
+    .modal-card h3 { margin: 0 0 4px; font-size: 22px; }
+    .modal-card p { margin: 0 0 18px; font-size: 13px; color: #475569; font-family: monospace; word-break: break-all; }
+    .modal-canvas {
+      display: flex;
+      justify-content: center;
+      padding: 14px;
+      background: #ffffff;
+      margin-bottom: 18px;
+    }
+    .modal-canvas canvas { max-width: 320px; height: auto; }
+
+    @media print {
+      body { background: #ffffff; color: #000000; padding: 6mm; }
+      header, .tabs, .card-btns, #modal { display: none !important; }
+      section h2 { color: #000000; }
+      section .sec-sub { color: #333333; }
+      .label-card { border: 1.5px solid #000000; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>PharmaPick Scannable Test Labels</h1>
+      <p>100% offline vector symbols (GS1 DataMatrix, QR, Code 128B) for your MH-ET LIVE V3.0 (GM65) wristband &amp; web picker.</p>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/">← Supervisor Panel</a>
+      <a class="btn" href="/portal">Client Order Portal</a>
+      <button type="button" class="btn primary" onclick="window.print()">Print Label Sheet</button>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" data-sec="all" type="button">All Labels</button>
+    <button class="tab" data-sec="employees" type="button">1. Employee Login QR</button>
+    <button class="tab" data-sec="bins" type="button">2. Packing Bin QR</button>
+    <button class="tab" data-sec="locations" type="button">3. Location Code 128</button>
+    <button class="tab" data-sec="packs" type="button">4. Medicine Packs (GS1 DataMatrix)</button>
+  </div>
+
+  <section id="sec-employees">
+    <h2>1. Employee Login Badges (QR)</h2>
+    <p class="sec-sub">Scan on the ESP32-S3 Login screen to authenticate the picker and enter Ambient / Cool Mode Select.</p>
+    <div id="grid-employees" class="grid compact"></div>
+  </section>
+
+  <section id="sec-bins">
+    <h2>2. Packing Bin QR Codes (PCK-BIN-001 – PCK-BIN-020)</h2>
+    <p class="sec-sub">Scan at order start (or when clicking "Change Bin") to claim a tote for the order.</p>
+    <div id="grid-bins" class="grid compact"></div>
+  </section>
+
+  <section id="sec-locations">
+    <h2>3. Storage Location Barcodes (Code 128 — zone.aisle.shelf.col)</h2>
+    <p class="sec-sub">Scan in Step 1 of every pick line to confirm you are standing at the right shelf.</p>
+    <div id="grid-locations" class="grid compact"></div>
+  </section>
+
+  <section id="sec-packs">
+    <h2>4. Medicine Pack Labels (GS1 DataMatrix + Plain SKU)</h2>
+    <p class="sec-sub">Each GS1 DataMatrix carries GTIN (01), Expiry (17), Batch (10), and unique Serial (21). Click "New Serial" for additional physical packs.</p>
+    <div id="grid-packs" class="grid"></div>
+  </section>
+
+  <div id="modal" onclick="if (event.target === this) closeModal()">
+    <div class="modal-card">
+      <h3 id="m-title"></h3>
+      <p id="m-sub"></p>
+      <div class="modal-canvas"><canvas id="m-canvas"></canvas></div>
+      <button type="button" class="btn primary" onclick="closeModal()">Close (Esc)</button>
+    </div>
+  </div>
+
+  <script>
+    const GS = '\x1D';
+    const serialMap = new Map();
+    let labelData = null;
+
+    function newSerial() {
+      const t = Date.now().toString(36).toUpperCase().slice(-5);
+      const r = Math.floor(Math.random() * 1679616).toString(36).toUpperCase().padStart(4, '0');
+      return `SN-${t}-${r}`;
+    }
+
+    function buildGs1Human(gtin, expiryIso, batch, serial) {
+      const yymmdd = expiryIso.slice(2, 4) + expiryIso.slice(5, 7) + expiryIso.slice(8, 10);
+      return `(01)${gtin}(17)${yymmdd}(10)${batch}(21)${serial}`;
+    }
+
+    function buildGs1Raw(gtin, expiryIso, batch, serial) {
+      const yymmdd = expiryIso.slice(2, 4) + expiryIso.slice(5, 7) + expiryIso.slice(8, 10);
+      return `01${gtin}17${yymmdd}10${batch}${GS}21${serial}`;
+    }
+
+    function drawSymbol(canvas, bcid, text, opts = {}) {
+      try {
+        bwipjs.toCanvas(canvas, {
+          bcid,
+          text,
+          scale: opts.scale || 3,
+          height: opts.height,
+          includetext: Boolean(opts.includetext),
+          backgroundcolor: 'FFFFFF',
+          paddingwidth: 6,
+          paddingheight: 6,
+        });
+      } catch (err) {
+        if (bcid === 'gs1datamatrix' && opts.fallbackText) {
+          drawSymbol(canvas, 'datamatrix', opts.fallbackText, { ...opts, fallbackText: null });
+          return;
+        }
+        console.error('bwipjs error', bcid, err);
+      }
+    }
+
+    function openModal(title, subtitle, bcid, text, opts = {}) {
+      document.getElementById('m-title').textContent = title;
+      document.getElementById('m-sub').textContent = subtitle;
+      const mc = document.getElementById('m-canvas');
+      drawSymbol(mc, bcid, text, { ...opts, scale: opts.modalScale || 6 });
+      document.getElementById('modal').classList.add('open');
+    }
+
+    function closeModal() {
+      document.getElementById('modal').classList.remove('open');
+    }
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+    function renderEmployees(list) {
+      const grid = document.getElementById('grid-employees');
+      grid.innerHTML = '';
+      for (const emp of list) {
+        const card = document.createElement('article');
+        card.className = 'label-card';
+        card.innerHTML = `
+          <span class="pill-mini emp">Employee Badge</span>
+          <div class="label-title">${emp.name}</div>
+          <div class="canvas-wrap"><canvas></canvas></div>
+          <div class="label-code">${emp.code}</div>
+          <div class="label-meta">${emp.role}</div>
+          <div class="card-btns"><button class="card-btn" type="button">Enlarge for Screen Scan</button></div>
+        `;
+        const canvas = card.querySelector('canvas');
+        drawSymbol(canvas, 'qrcode', emp.code, { scale: 3 });
+        const enlarge = () => openModal(`${emp.name} (${emp.code})`, `Employee Login QR · ${emp.role}`, 'qrcode', emp.code, { modalScale: 7 });
+        card.querySelector('.canvas-wrap').onclick = enlarge;
+        card.querySelector('.card-btn').onclick = enlarge;
+        grid.appendChild(card);
+      }
+    }
+
+    function renderBins(list) {
+      const grid = document.getElementById('grid-bins');
+      grid.innerHTML = '';
+      for (const bin of list) {
+        const card = document.createElement('article');
+        card.className = 'label-card';
+        card.innerHTML = `
+          <span class="pill-mini ${bin.status === 'available' ? 'emp' : 'amb'}">${bin.status.replace('_', ' ')}</span>
+          <div class="canvas-wrap"><canvas></canvas></div>
+          <div class="label-code">${bin.qrCode}</div>
+          <div class="label-meta">${bin.label}${bin.orderNumber ? ` · ${bin.orderNumber}` : ''}</div>
+          <div class="card-btns"><button class="card-btn" type="button">Enlarge for Screen Scan</button></div>
+        `;
+        const canvas = card.querySelector('canvas');
+        drawSymbol(canvas, 'qrcode', bin.qrCode, { scale: 3 });
+        const enlarge = () => openModal(bin.qrCode, bin.label, 'qrcode', bin.qrCode, { modalScale: 7 });
+        card.querySelector('.canvas-wrap').onclick = enlarge;
+        card.querySelector('.card-btn').onclick = enlarge;
+        grid.appendChild(card);
+      }
+    }
+
+    function renderLocations(list) {
+      const grid = document.getElementById('grid-locations');
+      grid.innerHTML = '';
+      for (const loc of list) {
+        const card = document.createElement('article');
+        card.className = 'label-card';
+        const isCold = String(loc.barcode).startsWith('2.');
+        card.innerHTML = `
+          <span class="pill-mini ${isCold ? 'cold' : 'amb'}">${loc.zone}</span>
+          <div class="canvas-wrap"><canvas></canvas></div>
+          <div class="label-code">${loc.barcode}</div>
+          <div class="label-meta">Aisle ${loc.aisle} · Shelf ${loc.shelf_no} · Col ${loc.col_no}</div>
+          <div class="card-btns"><button class="card-btn" type="button">Enlarge for Screen Scan</button></div>
+        `;
+        const canvas = card.querySelector('canvas');
+        drawSymbol(canvas, 'code128', loc.barcode, { scale: 2, height: 14 });
+        const enlarge = () => openModal(`Location ${loc.barcode}`, `${loc.zone} · Aisle ${loc.aisle}`, 'code128', loc.barcode, { modalScale: 4, height: 18 });
+        card.querySelector('.canvas-wrap').onclick = enlarge;
+        card.querySelector('.card-btn').onclick = enlarge;
+        grid.appendChild(card);
+      }
+    }
+
+    function renderPacks(list) {
+      const grid = document.getElementById('grid-packs');
+      grid.innerHTML = '';
+      for (const prod of list) {
+        if (!serialMap.has(prod.id)) serialMap.set(prod.id, newSerial());
+        const serial = serialMap.get(prod.id);
+        const humanGs1 = buildGs1Human(prod.gtin, prod.expiryDate, prod.batchLot, serial);
+        const rawGs1 = buildGs1Raw(prod.gtin, prod.expiryDate, prod.batchLot, serial);
+
+        const card = document.createElement('article');
+        card.className = `label-card ${prod.isExpired ? 'expired' : ''}`;
+        card.innerHTML = `
+          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">
+            <span class="pill-mini ${prod.requiresColdChain ? 'cold' : 'amb'}">${prod.requiresColdChain ? '❄ Cold' : 'Ambient'} · Loc ${prod.locationBarcode}</span>
+            ${prod.isExpired ? '<span class="pill-mini exp">EXPIRED DEMO PACK</span>' : ''}
+          </div>
+          <div class="label-title">${prod.name}</div>
+          <div class="canvas-wrap" title="GS1 DataMatrix — click to enlarge"><canvas class="dm-canvas"></canvas></div>
+          <div class="label-code">${prod.sku}</div>
+          <div class="label-meta">
+            GTIN: ${prod.gtin}<br/>
+            Batch: ${prod.batchLot} · Exp: ${prod.expiryDate}<br/>
+            Serial: <strong>${serial}</strong>
+          </div>
+          <div class="card-btns">
+            <button class="card-btn btn-gs1" type="button">Enlarge GS1</button>
+            <button class="card-btn btn-sku" type="button">Plain SKU</button>
+            <button class="card-btn btn-new" type="button">New Serial</button>
+          </div>
+        `;
+        const canvas = card.querySelector('.dm-canvas');
+        drawSymbol(canvas, 'gs1datamatrix', humanGs1, { scale: 3, fallbackText: rawGs1 });
+
+        const enlargeGs1 = () => openModal(
+          `${prod.name} (GS1 DataMatrix)`,
+          humanGs1,
+          'gs1datamatrix',
+          humanGs1,
+          { modalScale: 6, fallbackText: rawGs1 }
+        );
+        card.querySelector('.canvas-wrap').onclick = enlargeGs1;
+        card.querySelector('.btn-gs1').onclick = enlargeGs1;
+        card.querySelector('.btn-sku').onclick = () => openModal(
+          `${prod.name} (Plain SKU)`,
+          `${prod.sku} · Loc ${prod.locationBarcode}`,
+          'qrcode',
+          prod.sku,
+          { modalScale: 7 }
+        );
+        card.querySelector('.btn-new').onclick = () => {
+          serialMap.set(prod.id, newSerial());
+          renderPacks(labelData.products);
+        };
+        grid.appendChild(card);
+      }
+    }
+
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.sec;
+        ['employees', 'bins', 'locations', 'packs'].forEach((sec) => {
+          document.getElementById(`sec-${sec}`).style.display =
+            target === 'all' || target === sec ? 'block' : 'none';
+        });
+      });
+    });
+
+    async function init() {
+      const res = await fetch('/api/labels');
+      labelData = await res.json();
+      renderEmployees(labelData.employees || []);
+      renderBins(labelData.bins || []);
+      renderLocations(labelData.locations || []);
+      renderPacks(labelData.products || []);
+    }
+
+    init();
+  </script>
+</body>
+</html>

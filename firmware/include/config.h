@@ -97,7 +97,13 @@ constexpr size_t MAX_TASKS         = 40;
 constexpr size_t MAX_EVENTS_LOGGED = 200;
 
 constexpr char PATH_TASKS_FILE[]       = "/tasks.txt";
+constexpr char PATH_ORDERS_FILE[]      = "/orders.txt";
+constexpr char PATH_EMPLOYEES_FILE[]   = "/employees.txt";
+constexpr char PATH_BINS_FILE[]        = "/bins.txt";
 constexpr char PATH_EVENTS_FILE[]      = "/events.jsonl";
 constexpr char PATH_CLOUD_QUEUE_FILE[] = "/cloud_queue.jsonl";
 constexpr char PATH_META_FILE[]        = "/meta.txt";
 constexpr char PATH_CLOUD_CFG_FILE[]   = "/cloud.cfg";
+
+constexpr uint32_t EMPTY_CONFIRM_WINDOW_MS = 4000;
+constexpr uint32_t ORDER_DONE_BANNER_MS    = 2400;
