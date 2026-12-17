@@ -49,7 +49,8 @@ bool appendEventJsonl(
 String readEventsAsJsonArray();
 bool clearEvents();
 
-String readCloudQueueAsJsonArray();
+String readCloudQueueAsJsonArray(size_t& outLineCount);
+bool trimCloudQueuePrefix(size_t dropCount, size_t& outRemainingCount);
 bool clearCloudQueue();
 
 bool loadMeta(int& unsyncedEvents, int& waveVersion);

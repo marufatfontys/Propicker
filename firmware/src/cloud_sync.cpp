@@ -118,6 +118,7 @@ void CloudSyncClient::taskLoop() {
     String cloudUrl;
     String deviceKey;
     String body;
+    size_t sentEventCount = 0;
     bool shouldReconnect = false;
     bool shouldSync = false;
     const uint32_t nowMs = millis();
@@ -143,7 +144,7 @@ void CloudSyncClient::taskLoop() {
         if (due) {
           state_.immediateCloudSyncRequested = false;
           lastAttemptMs_ = nowMs;
-          body = buildSyncPayload(nowMs);
+          body = buildSyncPayload(nowMs, sentEventCount);
           shouldSync = true;
         }
       }
@@ -190,14 +191,14 @@ void CloudSyncClient::taskLoop() {
 
     if (statusCode == 200 && !resp.isEmpty()) {
       if (xSemaphoreTake(stateMutex_, pdMS_TO_TICKS(500)) == pdTRUE) {
-        parseSyncResponse(resp, millis());
+        parseSyncResponse(resp, millis(), sentEventCount);
         xSemaphoreGive(stateMutex_);
       }
     }
   }
 }
 
-String CloudSyncClient::buildSyncPayload(uint32_t nowMs) const {
+String CloudSyncClient::buildSyncPayload(uint32_t nowMs, size_t& outEventCount) const {
   String json;
   json.reserve(1024);
   json += "{\"bootId\":\"";
@@ -217,12 +218,12 @@ String CloudSyncClient::buildSyncPayload(uint32_t nowMs) const {
   json += "\",\"staIp\":\"";
   json += WiFi.localIP().toString();
   json += "\",\"newEvents\":";
-  json += Storage::readCloudQueueAsJsonArray();
+  json += Storage::readCloudQueueAsJsonArray(outEventCount);
   json += "}";
   return json;
 }
 
-bool CloudSyncClient::parseSyncResponse(const String& resp, uint32_t nowMs) {
+bool CloudSyncClient::parseSyncResponse(const String& resp, uint32_t nowMs, size_t sentEventCount) {
   const bool wasSynced = state_.isSynced(nowMs);
 
   int64_t serverEpoch = extractJsonInt64(resp, "serverEpochSec", 0);
@@ -233,12 +234,19 @@ bool CloudSyncClient::parseSyncResponse(const String& resp, uint32_t nowMs) {
     state_.todayIso = todayStr.substring(0, 10);
   }
 
-  Storage::clearCloudQueue();
+  // Only remove the exact events that were actually sent in this POST; keep any new
+  // events queued on Core 1 while the HTTPS call was in flight and sync them immediately!
+  size_t remainingEvents = 0;
+  Storage::trimCloudQueuePrefix(sentEventCount, remainingEvents);
+
   state_.lastPollMs = nowMs;
   state_.hasEverSynced = true;
-  if (state_.unsyncedEvents != 0) {
-    state_.unsyncedEvents = 0;
+  if (state_.unsyncedEvents != static_cast<int>(remainingEvents)) {
+    state_.unsyncedEvents = static_cast<int>(remainingEvents);
     state_.uiDirty = true;
+  }
+  if (remainingEvents > 0) {
+    state_.immediateCloudSyncRequested = true;
   }
 
   String empPipe;
@@ -247,59 +255,62 @@ bool CloudSyncClient::parseSyncResponse(const String& resp, uint32_t nowMs) {
   }
 
   String binsPipe;
-  if (extractJsonString(resp, "binsPipe", binsPipe) && !binsPipe.isEmpty()) {
+  if (extractJsonString(resp, "binsPipe", binsPipe)) {
     Storage::parseAndSaveBinsPipe(binsPipe, state_.validBins);
   }
 
-  String ordersPipe;
-  if (extractJsonString(resp, "ordersPipe", ordersPipe)) {
-    static String lastOrdersPipe;
-    if (ordersPipe != lastOrdersPipe) {
-      lastOrdersPipe = ordersPipe;
-      Storage::parseAndSaveOrdersPipe(ordersPipe, state_.orders);
-      state_.uiDirty = true;
-    }
-  }
-
-  int respOrderId = static_cast<int>(extractJsonInt64(resp, "activeOrderId", 0));
-  if (respOrderId > 0 && respOrderId == state_.activeOrderId) {
-    String orderBins;
-    if (extractJsonString(resp, "activeOrderBins", orderBins) && !orderBins.isEmpty()) {
-      state_.activeOrderBinsCsv = orderBins;
-    }
-
-    String serialsCsv;
-    if (extractJsonString(resp, "activePickedSerials", serialsCsv)) {
-      splitCsvIntoVector(serialsCsv, state_.pickedSerials);
-    }
-
-    String tasksPipe;
-    if (extractJsonString(resp, "activeTasksPipe", tasksPipe) && !tasksPipe.isEmpty()) {
-      static String lastTasksPipe;
-      static int lastTasksOrderId = 0;
-      if (tasksPipe != lastTasksPipe || respOrderId != lastTasksOrderId || !state_.tasksLoadedForOrder) {
-        lastTasksPipe = tasksPipe;
-        lastTasksOrderId = respOrderId;
-
-        int prevTaskId = state_.currentTask() ? state_.currentTask()->taskId : 0;
-        PickStage prevStage = state_.pickStage;
-
-        Storage::parseAndSaveTasksPipe(tasksPipe, state_.tasks);
-        state_.tasksLoadedForOrder = true;
-
-        bool restored = false;
-        for (size_t i = 0; i < state_.tasks.size(); ++i) {
-          if (state_.tasks[i].taskId == prevTaskId && state_.tasks[i].status == "pending") {
-            state_.currentTaskIndex = static_cast<int>(i);
-            state_.pickStage = prevStage;
-            restored = true;
-            break;
-          }
-        }
-        if (!restored) {
-          state_.selectNextPendingTask();
-        }
+  // Only overwrite local order/task caches once all in-flight local picks have landed on server
+  if (remainingEvents == 0) {
+    String ordersPipe;
+    if (extractJsonString(resp, "ordersPipe", ordersPipe)) {
+      static String lastOrdersPipe;
+      if (ordersPipe != lastOrdersPipe) {
+        lastOrdersPipe = ordersPipe;
+        Storage::parseAndSaveOrdersPipe(ordersPipe, state_.orders);
         state_.uiDirty = true;
+      }
+    }
+
+    int respOrderId = static_cast<int>(extractJsonInt64(resp, "activeOrderId", 0));
+    if (respOrderId > 0 && respOrderId == state_.activeOrderId) {
+      String orderBins;
+      if (extractJsonString(resp, "activeOrderBins", orderBins) && !orderBins.isEmpty()) {
+        state_.activeOrderBinsCsv = orderBins;
+      }
+
+      String serialsCsv;
+      if (extractJsonString(resp, "activePickedSerials", serialsCsv)) {
+        splitCsvIntoVector(serialsCsv, state_.pickedSerials);
+      }
+
+      String tasksPipe;
+      if (extractJsonString(resp, "activeTasksPipe", tasksPipe) && !tasksPipe.isEmpty()) {
+        static String lastTasksPipe;
+        static int lastTasksOrderId = 0;
+        if (tasksPipe != lastTasksPipe || respOrderId != lastTasksOrderId || !state_.tasksLoadedForOrder) {
+          lastTasksPipe = tasksPipe;
+          lastTasksOrderId = respOrderId;
+
+          int prevTaskId = state_.currentTask() ? state_.currentTask()->taskId : 0;
+          PickStage prevStage = state_.pickStage;
+
+          Storage::parseAndSaveTasksPipe(tasksPipe, state_.tasks);
+          state_.tasksLoadedForOrder = true;
+
+          bool restored = false;
+          for (size_t i = 0; i < state_.tasks.size(); ++i) {
+            if (state_.tasks[i].taskId == prevTaskId && state_.tasks[i].status == "pending") {
+              state_.currentTaskIndex = static_cast<int>(i);
+              state_.pickStage = prevStage;
+              restored = true;
+              break;
+            }
+          }
+          if (!restored) {
+            state_.selectNextPendingTask();
+          }
+          state_.uiDirty = true;
+        }
       }
     }
   }

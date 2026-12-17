@@ -110,15 +110,18 @@ test('Order Portal cold/ambient split, GS1 pack validation, expiry & duplicate r
     const syncData = await syncRes.json();
     assert.equal(syncData.ok, true);
     assert.ok(syncData.employeesPipe.includes('EMP-001|M. Chen'));
-    assert.ok(syncData.binsPipe.includes('PCK-BIN-001'));
+    // PCK-BIN-001 is now in cooldown after completing ambOrderId; PCK-BIN-002 must be available
+    assert.ok(!syncData.binsPipe.includes('PCK-BIN-001'));
+    assert.ok(syncData.binsPipe.includes('PCK-BIN-002'));
     assert.ok(syncData.activeTasksPipe.length > 0);
 
-    // 5. Monitor snapshot exposes KPIs, productivity buckets, inventory, and device online
+    // 5. Monitor snapshot exposes KPIs, productivity buckets, inventory, newest-first events, and device online
     const mon = await (await fetch(`${srv.baseUrl}/api/monitor`)).json();
     assert.equal(mon.device.connected, true);
     assert.equal(mon.device.activePicker, 'M. Chen');
     assert.equal(mon.productivity.length, 8);
     assert.equal(mon.inventory.length, 20);
+    assert.equal(mon.events[0].type, 'LOGIN');
     assert.ok(mon.completedOrders.some((o) => o.packs.some((p) => p.serial === 'SN-LIVE-9001')));
   } finally {
     await srv.close();

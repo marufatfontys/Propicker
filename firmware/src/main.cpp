@@ -170,7 +170,7 @@ void handleBinGateScan(const String& code, uint32_t nowMs) {
     }
   } else {
     if (!g_state.isKnownBin(upper)) {
-      g_state.showFeedback("UNKNOWN BIN", "Scan PCK-BIN-001..020", UiColors::RED, nowMs);
+      g_state.showFeedback("BIN UNAVAILABLE", upper + " busy/cooldown — scan free bin", UiColors::RED, nowMs, 2600);
       return;
     }
     g_state.activeOrderBinsCsv = upper;

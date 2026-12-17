@@ -395,7 +395,61 @@ bool clearEvents() {
   return ok;
 }
 
-String readCloudQueueAsJsonArray() { return readJsonlAsArray(PATH_CLOUD_QUEUE_FILE); }
+String readCloudQueueAsJsonArray(size_t& outLineCount) {
+  outLineCount = 0;
+  if (!LittleFS.exists(PATH_CLOUD_QUEUE_FILE)) return "[]";
+  File f = LittleFS.open(PATH_CLOUD_QUEUE_FILE, FILE_READ);
+  if (!f) return "[]";
+
+  String out = "[";
+  while (f.available()) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (line.isEmpty()) continue;
+    if (outLineCount > 0) out += ',';
+    out += line;
+    outLineCount++;
+  }
+  f.close();
+  out += ']';
+  return out;
+}
+
+bool trimCloudQueuePrefix(size_t dropCount, size_t& outRemainingCount) {
+  outRemainingCount = 0;
+  if (!LittleFS.exists(PATH_CLOUD_QUEUE_FILE)) return true;
+
+  File f = LittleFS.open(PATH_CLOUD_QUEUE_FILE, FILE_READ);
+  if (!f) return false;
+
+  std::vector<String> kept;
+  size_t seen = 0;
+  while (f.available()) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (line.isEmpty()) continue;
+    if (seen >= dropCount) {
+      kept.push_back(line);
+    }
+    seen++;
+  }
+  f.close();
+
+  outRemainingCount = kept.size();
+  if (dropCount == 0) return true;
+
+  if (kept.empty()) {
+    return LittleFS.remove(PATH_CLOUD_QUEUE_FILE);
+  }
+
+  File w = LittleFS.open(PATH_CLOUD_QUEUE_FILE, FILE_WRITE);
+  if (!w) return false;
+  for (const auto& l : kept) {
+    w.println(l);
+  }
+  w.close();
+  return true;
+}
 
 bool clearCloudQueue() {
   if (!LittleFS.exists(PATH_CLOUD_QUEUE_FILE)) return true;

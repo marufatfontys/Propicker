@@ -1011,10 +1011,10 @@ export class PharmaPickDatabase {
         this.db
           .prepare(`
             UPDATE orders
-            SET status = 'completed', picking_active = 0, completed_at = COALESCE(completed_at, ?)
+            SET status = 'completed', picking_active = 0, active_picker = ?, completed_at = COALESCE(completed_at, ?)
             WHERE id = ?
           `)
-          .run(nowMs, task.order_id);
+          .run(picker, nowMs, task.order_id);
 
         this.#recordEventInternal({
           bootId,
@@ -1032,6 +1032,14 @@ export class PharmaPickDatabase {
           offline,
           nowMs,
         });
+      } else {
+        this.db
+          .prepare(`
+            UPDATE orders
+            SET status = 'picking', picking_active = 1, active_picker = ?, stopped_at = NULL
+            WHERE id = ? AND status <> 'completed'
+          `)
+          .run(picker, task.order_id);
       }
 
       this.db.exec('COMMIT');
@@ -1343,10 +1351,10 @@ export class PharmaPickDatabase {
       .map((e) => `${sanitizePipe(e.code)}|${sanitizePipe(e.name)}`)
       .join('\n');
 
-    const binsPipe = this.db
-      .prepare('SELECT qr_code FROM pick_bins ORDER BY id ASC')
-      .all()
-      .map((b) => sanitizePipe(b.qr_code))
+    // Only send currently AVAILABLE bins so wristband immediately rejects cooling-down/in-use totes
+    const binsPipe = this.getPackingBinsStatus(nowMs)
+      .filter((b) => b.status === 'available')
+      .map((b) => sanitizePipe(b.qrCode))
       .join('\n');
 
     const allQueue = this.#buildActiveOrdersList(null, nowMs);
@@ -1555,10 +1563,10 @@ export class PharmaPickDatabase {
     const bins = this.getPackingBinsStatus(nowMs);
     const productivity = this.#buildHourlyProductivity(nowMs, 8);
 
+    // Newest-first so live wristband scans always appear at the top of the Audit Log
     const events = this.db
       .prepare('SELECT * FROM scan_events ORDER BY id DESC LIMIT 200')
       .all()
-      .reverse()
       .map((r) => ({
         type: r.type,
         orderNumber: r.order_number,

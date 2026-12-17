@@ -17,8 +17,8 @@ class CloudSyncClient {
   static void taskEntry(void* arg);
   void taskLoop();
   void doReconnectSta(const String& ssid, const String& pass);
-  String buildSyncPayload(uint32_t nowMs) const;
-  bool parseSyncResponse(const String& body, uint32_t nowMs);
+  String buildSyncPayload(uint32_t nowMs, size_t& outEventCount) const;
+  bool parseSyncResponse(const String& body, uint32_t nowMs, size_t sentEventCount);
 
   AppState& state_;
   SemaphoreHandle_t stateMutex_;
