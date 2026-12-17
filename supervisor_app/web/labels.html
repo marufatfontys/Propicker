@@ -120,6 +120,12 @@
       line-height: 1.45;
       word-break: break-all;
     }
+    .pill-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
     .pill-mini {
       display: inline-block;
       padding: 2px 8px;
@@ -194,12 +200,152 @@
     }
     .modal-canvas canvas { max-width: 320px; height: auto; }
 
+    @page {
+      size: A4 portrait;
+      margin: 10mm;
+    }
+
     @media print {
-      body { background: #ffffff; color: #000000; padding: 6mm; }
+      html, body {
+        background: #ffffff !important;
+        color: #000000 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
       header, .tabs, .card-btns, #modal { display: none !important; }
-      section h2 { color: #000000; }
-      section .sec-sub { color: #333333; }
-      .label-card { border: 1.5px solid #000000; }
+
+      section {
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      section.print-page-break {
+        break-before: page;
+        page-break-before: always;
+      }
+      section h2 {
+        font-size: 12pt;
+        margin: 0 0 1mm;
+        color: #000000;
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+      section .sec-sub {
+        font-size: 8pt;
+        margin: 0 0 3mm;
+        color: #334155;
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+
+      /* Switch from CSS Grid/Flex to atomic inline-block tiles so Safari, Chrome,
+         and Firefox never slice a label card across an A4 page break. */
+      .grid,
+      .grid.compact {
+        display: block !important;
+        font-size: 0 !important;
+        line-height: 0 !important;
+        margin: 0 -1.5mm !important;
+      }
+      .label-card {
+        display: inline-block !important;
+        vertical-align: top !important;
+        width: calc(33.333% - 3.2mm) !important;
+        height: 61.5mm !important;
+        margin: 0 1.5mm 2.5mm 1.5mm !important;
+        padding: 2.3mm !important;
+        border: 1pt solid #334155 !important;
+        border-radius: 2.5mm !important;
+        background: #ffffff !important;
+        color: #000000 !important;
+        text-align: center !important;
+        font-size: 8pt !important;
+        line-height: 1.2 !important;
+        overflow: hidden !important;
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
+        -webkit-column-break-inside: avoid !important;
+      }
+      .label-card.expired {
+        border: 1.2pt solid #dc2626 !important;
+        background: #fff5f5 !important;
+      }
+
+      /* A4 fit: 3 Employee badges on 1 row; 20 Bins = 4x5 (1 A4 page);
+         20 Locations = 4x5 (1 A4 page); 20 Medicine Packs = 3x4 per A4 page (12 + 8). */
+      #grid-employees .label-card {
+        width: calc(33.333% - 3.2mm) !important;
+        height: 54mm !important;
+      }
+      #grid-bins .label-card,
+      #grid-locations .label-card {
+        width: calc(25% - 3.2mm) !important;
+        height: 47mm !important;
+        padding: 2mm !important;
+      }
+
+      .pill-row {
+        display: block !important;
+        text-align: center !important;
+        margin-bottom: 0.8mm !important;
+      }
+      .pill-mini {
+        display: inline-block !important;
+        font-size: 6.3pt !important;
+        padding: 0.4mm 1.6mm !important;
+        margin: 0 0.4mm 0.4mm !important;
+        line-height: 1.15 !important;
+      }
+      .label-title {
+        display: block !important;
+        font-size: 8pt !important;
+        font-weight: 700 !important;
+        line-height: 1.15 !important;
+        margin: 0.6mm 0 0.8mm !important;
+        max-height: 6.5mm !important;
+        overflow: hidden !important;
+      }
+      .canvas-wrap {
+        display: block !important;
+        text-align: center !important;
+        padding: 1.2mm !important;
+        margin: 0.8mm auto !important;
+        min-height: 0 !important;
+        border: 0.5pt solid #cbd5e1 !important;
+        border-radius: 1.5mm !important;
+        background: #ffffff !important;
+      }
+      .canvas-wrap canvas {
+        display: inline-block !important;
+        vertical-align: middle !important;
+        width: auto !important;
+        height: auto !important;
+      }
+      #grid-employees .canvas-wrap { height: 25mm !important; line-height: 22mm !important; }
+      #grid-employees .canvas-wrap canvas { max-height: 21.5mm !important; max-width: 100% !important; }
+      #grid-bins .canvas-wrap { height: 24mm !important; line-height: 21mm !important; }
+      #grid-bins .canvas-wrap canvas { max-height: 20.5mm !important; max-width: 100% !important; }
+      #grid-locations .canvas-wrap { height: 21mm !important; line-height: 18mm !important; }
+      #grid-locations .canvas-wrap canvas { max-height: 16mm !important; max-width: 100% !important; }
+      #grid-packs .canvas-wrap { height: 20.5mm !important; line-height: 17.5mm !important; }
+      #grid-packs .canvas-wrap canvas { max-height: 17.5mm !important; max-width: 100% !important; }
+
+      .label-code {
+        display: block !important;
+        font-size: 9.2pt !important;
+        font-weight: 800 !important;
+        line-height: 1.15 !important;
+        margin-top: 1mm !important;
+      }
+      .label-meta {
+        display: block !important;
+        font-size: 6.2pt !important;
+        line-height: 1.22 !important;
+        margin-top: 0.6mm !important;
+        color: #334155 !important;
+      }
     }
   </style>
 </head>
@@ -212,7 +358,7 @@
     <div class="actions">
       <a class="btn" href="/">← Supervisor Panel</a>
       <a class="btn" href="/portal">Client Order Portal</a>
-      <button type="button" class="btn primary" onclick="window.print()">Print Label Sheet</button>
+      <button type="button" class="btn primary" onclick="window.print()">Print A4 Label Sheet</button>
     </div>
   </header>
 
@@ -395,7 +541,7 @@
         const card = document.createElement('article');
         card.className = `label-card ${prod.isExpired ? 'expired' : ''}`;
         card.innerHTML = `
-          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">
+          <div class="pill-row">
             <span class="pill-mini ${prod.requiresColdChain ? 'cold' : 'amb'}">${prod.requiresColdChain ? '❄ Cold' : 'Ambient'} · Loc ${prod.locationBarcode}</span>
             ${prod.isExpired ? '<span class="pill-mini exp">EXPIRED DEMO PACK</span>' : ''}
           </div>
@@ -440,19 +586,27 @@
       }
     }
 
+    function applySectionFilter(target) {
+      let visibleCount = 0;
+      ['employees', 'bins', 'locations', 'packs'].forEach((sec) => {
+        const el = document.getElementById(`sec-${sec}`);
+        const visible = target === 'all' || target === sec;
+        el.style.display = visible ? 'block' : 'none';
+        el.classList.toggle('print-page-break', visible && visibleCount > 0);
+        if (visible) visibleCount += 1;
+      });
+    }
+
     document.querySelectorAll('.tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        const target = btn.dataset.sec;
-        ['employees', 'bins', 'locations', 'packs'].forEach((sec) => {
-          document.getElementById(`sec-${sec}`).style.display =
-            target === 'all' || target === sec ? 'block' : 'none';
-        });
+        applySectionFilter(btn.dataset.sec);
       });
     });
 
     async function init() {
+      applySectionFilter('all');
       const res = await fetch('/api/labels');
       labelData = await res.json();
       renderEmployees(labelData.employees || []);
