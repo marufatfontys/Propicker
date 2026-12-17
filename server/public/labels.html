@@ -89,9 +89,68 @@
       grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
       gap: 14px;
     }
+    .grid.packs-grid {
+      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    }
     .grid.compact {
       grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
     }
+    .pack-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin: 0 0 14px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .pack-toolbar strong { color: var(--text); }
+    .fmt-btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .fmt-btn.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+    .sym-pair {
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 10px;
+      width: 100%;
+    }
+    .sym-slot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .sym-caption {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      color: #475569;
+      text-transform: uppercase;
+    }
+    .setup-banner {
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #e2e8f0;
+    }
+    .setup-banner strong { color: #38bdf8; }
     .label-card {
       background: #ffffff;
       color: #0f172a;
@@ -149,7 +208,25 @@
       align-items: center;
       min-height: 84px;
     }
-    .canvas-wrap canvas { display: block; max-width: 100%; height: auto; }
+    .canvas-wrap canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      image-rendering: -webkit-optimize-contrast;
+      image-rendering: crisp-edges;
+      image-rendering: pixelated;
+    }
+    #grid-packs .canvas-wrap canvas,
+    #grid-employees .canvas-wrap canvas,
+    #grid-bins .canvas-wrap canvas,
+    #grid-setup .canvas-wrap canvas {
+      max-width: 128px;
+      max-height: 128px;
+    }
+    #grid-locations .canvas-wrap canvas {
+      max-width: 190px;
+      max-height: 68px;
+    }
     .card-btns {
       display: flex;
       gap: 6px;
@@ -214,7 +291,7 @@
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
-      header, .tabs, .card-btns, #modal { display: none !important; }
+      header, .tabs, .pack-toolbar, .setup-banner, .card-btns, #modal { display: none !important; }
 
       section {
         max-width: none !important;
@@ -274,8 +351,10 @@
       }
 
       /* A4 fit: 3 Employee badges on 1 row; 20 Bins = 4x5 (1 A4 page);
-         20 Locations = 4x5 (1 A4 page); 20 Medicine Packs = 3x4 per A4 page (12 + 8). */
-      #grid-employees .label-card {
+         20 Locations = 4x5 (1 A4 page); 20 Medicine Packs = 2x4 per A4 page (8 + 8 + 4, large crisp symbols);
+         Setup codes = 3x3 on 1 A4 page if that tab is printed. */
+      #grid-employees .label-card,
+      #grid-setup .label-card {
         width: calc(33.333% - 3.2mm) !important;
         height: 54mm !important;
       }
@@ -284,6 +363,28 @@
         width: calc(25% - 3.2mm) !important;
         height: 47mm !important;
         padding: 2mm !important;
+      }
+      #grid-packs .label-card {
+        width: calc(50% - 3.2mm) !important;
+        height: 61.5mm !important;
+        padding: 2.4mm !important;
+      }
+      .sym-pair {
+        display: block !important;
+        text-align: center !important;
+        margin: 0.8mm 0 !important;
+      }
+      .sym-slot {
+        display: inline-block !important;
+        vertical-align: top !important;
+        margin: 0 2.2mm !important;
+        text-align: center !important;
+      }
+      .sym-caption {
+        display: block !important;
+        font-size: 6pt !important;
+        margin-top: 0.6mm !important;
+        color: #334155 !important;
       }
 
       .pill-row {
@@ -323,14 +424,24 @@
         width: auto !important;
         height: auto !important;
       }
-      #grid-employees .canvas-wrap { height: 25mm !important; line-height: 22mm !important; }
-      #grid-employees .canvas-wrap canvas { max-height: 21.5mm !important; max-width: 100% !important; }
+      #grid-employees .canvas-wrap,
+      #grid-setup .canvas-wrap { height: 25mm !important; line-height: 22mm !important; }
+      #grid-employees .canvas-wrap canvas,
+      #grid-setup .canvas-wrap canvas { max-height: 21.5mm !important; max-width: 21.5mm !important; }
       #grid-bins .canvas-wrap { height: 24mm !important; line-height: 21mm !important; }
-      #grid-bins .canvas-wrap canvas { max-height: 20.5mm !important; max-width: 100% !important; }
+      #grid-bins .canvas-wrap canvas { max-height: 20.5mm !important; max-width: 20.5mm !important; }
       #grid-locations .canvas-wrap { height: 21mm !important; line-height: 18mm !important; }
       #grid-locations .canvas-wrap canvas { max-height: 16mm !important; max-width: 100% !important; }
-      #grid-packs .canvas-wrap { height: 20.5mm !important; line-height: 17.5mm !important; }
-      #grid-packs .canvas-wrap canvas { max-height: 17.5mm !important; max-width: 100% !important; }
+      #grid-packs .canvas-wrap {
+        width: 27mm !important;
+        height: 27mm !important;
+        line-height: 24mm !important;
+        margin: 0 auto !important;
+      }
+      #grid-packs .canvas-wrap canvas {
+        max-height: 24mm !important;
+        max-width: 24mm !important;
+      }
 
       .label-code {
         display: block !important;
@@ -363,12 +474,23 @@
   </header>
 
   <div class="tabs">
-    <button class="tab active" data-sec="all" type="button">All Labels</button>
+    <button class="tab active" data-sec="all" type="button">All Warehouse Labels</button>
+    <button class="tab" data-sec="setup" type="button">⚙ Scanner Setup (Auto-Sense &amp; DataMatrix)</button>
     <button class="tab" data-sec="employees" type="button">1. Employee Login QR</button>
     <button class="tab" data-sec="bins" type="button">2. Packing Bin QR</button>
     <button class="tab" data-sec="locations" type="button">3. Location Code 128</button>
-    <button class="tab" data-sec="packs" type="button">4. Medicine Packs (GS1 DataMatrix)</button>
+    <button class="tab" data-sec="packs" type="button">4. Medicine Packs (GS1)</button>
   </div>
+
+  <section id="sec-setup" style="display:none;">
+    <h2>MH-ET LIVE V3.0 Scanner Setup Codes (Auto-Sensing + Data Matrix)</h2>
+    <p class="sec-sub">Scan Steps 1 → 5 in order off your screen (press the scanner trigger once on each code until it beeps). Your ESP32 firmware also auto-applies these over UART1 at boot.</p>
+    <div class="setup-banner">
+      <strong>Quick Fix:</strong> Out of the box, MH-ET LIVE V3.0 defaults to <strong>Manual Button Mode</strong> and often has <strong>Data Matrix disabled</strong>.
+      Scan <strong>Step 1 → Step 2 → Step 3 → Step 4 → Step 5</strong> below (click any QR to enlarge). After Step 4, the scanner saves Auto-Sensing + Data Matrix permanently in flash!
+    </div>
+    <div id="grid-setup" class="grid compact"></div>
+  </section>
 
   <section id="sec-employees">
     <h2>1. Employee Login Badges (QR)</h2>
@@ -389,9 +511,15 @@
   </section>
 
   <section id="sec-packs">
-    <h2>4. Medicine Pack Labels (GS1 DataMatrix + Plain SKU)</h2>
-    <p class="sec-sub">Each GS1 DataMatrix carries GTIN (01), Expiry (17), Batch (10), and unique Serial (21). Click "New Serial" for additional physical packs.</p>
-    <div id="grid-packs" class="grid"></div>
+    <h2>4. Medicine Pack Labels (GS1 DataMatrix &amp; GS1 QR)</h2>
+    <p class="sec-sub">Both symbols encode the exact same EU FMD GS1 traceability payload: GTIN (01), Expiry (17), Batch (10), and unique Serial (21). Rendered at high DPI (24 mm on A4) for crisp printing.</p>
+    <div class="pack-toolbar">
+      <strong>Label Symbology:</strong>
+      <button type="button" class="fmt-btn active" data-fmt="both">Both (GS1 DataMatrix + GS1 QR)</button>
+      <button type="button" class="fmt-btn" data-fmt="dm">GS1 DataMatrix Only (EU FMD)</button>
+      <button type="button" class="fmt-btn" data-fmt="qr">GS1 QR Only (Fastest Scan)</button>
+    </div>
+    <div id="grid-packs" class="grid packs-grid"></div>
   </section>
 
   <div id="modal" onclick="if (event.target === this) closeModal()">
@@ -407,6 +535,97 @@
     const GS = '\x1D';
     const serialMap = new Map();
     let labelData = null;
+    let packFormat = 'both'; // 'both' | 'dm' | 'qr'
+
+    const SCANNER_SETUP_CODES = [
+      {
+        badge: 'STEP 1 OF 5',
+        badgeClass: 'emp',
+        title: 'Unlock Setup Mode',
+        code: '~M00910001.',
+        bcid: 'qrcode',
+        meta: 'Scan first so the MH-ET LIVE V3.0 accepts configuration QR codes.',
+      },
+      {
+        badge: 'STEP 2 OF 5',
+        badgeClass: 'cold',
+        title: 'Auto-Sensing (Induction) Mode',
+        code: '~M00210002.',
+        bcid: 'qrcode',
+        meta: 'Triggers automatically whenever a barcode enters sight — no button press needed.',
+      },
+      {
+        badge: 'STEP 3 OF 5',
+        badgeClass: 'cold',
+        title: 'Enable Data Matrix (2D)',
+        code: '~M01710001.',
+        bcid: 'qrcode',
+        meta: 'Turns ON Data Matrix decoding so EU FMD medicine pack labels scan.',
+      },
+      {
+        badge: 'STEP 4 OF 5',
+        badgeClass: 'emp',
+        title: 'Save Settings to Flash',
+        code: '~MA5F0506A.',
+        bcid: 'qrcode',
+        meta: 'Saves Auto-Sensing & Data Matrix permanently across power cycles.',
+      },
+      {
+        badge: 'STEP 5 OF 5',
+        badgeClass: 'emp',
+        title: 'Lock Setup Mode (Done)',
+        code: '~M00910000.',
+        bcid: 'qrcode',
+        meta: 'Exits configuration mode so normal warehouse scanning resumes.',
+      },
+      {
+        badge: 'TEST DATAMATRIX',
+        badgeClass: 'amb',
+        title: 'Verify Data Matrix Works',
+        code: 'PHL-1001',
+        bcid: 'datamatrix',
+        meta: 'Aim at this DataMatrix after Step 5 — should beep automatically!',
+      },
+      {
+        badge: 'ALT MODE',
+        badgeClass: 'amb',
+        title: 'Continuous Scan Mode',
+        code: '~M00210001.',
+        bcid: 'qrcode',
+        meta: 'Optional: keeps illumination & reading active continuously (scan between Step 1 & 4).',
+      },
+      {
+        badge: 'ALT MODE',
+        badgeClass: 'amb',
+        title: 'Manual Button Mode',
+        code: '~M00210004.',
+        bcid: 'qrcode',
+        meta: 'Optional: revert to physical trigger button only (scan between Step 1 & 4).',
+      },
+    ];
+
+    function renderSetupCodes() {
+      const grid = document.getElementById('grid-setup');
+      grid.innerHTML = '';
+      for (const item of SCANNER_SETUP_CODES) {
+        const card = document.createElement('article');
+        card.className = 'label-card';
+        card.innerHTML = `
+          <span class="pill-mini ${item.badgeClass}">${item.badge}</span>
+          <div class="label-title">${item.title}</div>
+          <div class="canvas-wrap"><canvas></canvas></div>
+          <div class="label-code">${item.code}</div>
+          <div class="label-meta">${item.meta}</div>
+          <div class="card-btns"><button class="card-btn" type="button">Enlarge for Screen Scan</button></div>
+        `;
+        const canvas = card.querySelector('canvas');
+        drawSymbol(canvas, item.bcid, item.code, { scale: 6 });
+        const enlarge = () => openModal(item.title, item.code, item.bcid, item.code, { modalScale: 8 });
+        card.querySelector('.canvas-wrap').onclick = enlarge;
+        card.querySelector('.card-btn').onclick = enlarge;
+        grid.appendChild(card);
+      }
+    }
 
     function newSerial() {
       const t = Date.now().toString(36).toUpperCase().slice(-5);
@@ -476,7 +695,7 @@
           <div class="card-btns"><button class="card-btn" type="button">Enlarge for Screen Scan</button></div>
         `;
         const canvas = card.querySelector('canvas');
-        drawSymbol(canvas, 'qrcode', emp.code, { scale: 3 });
+        drawSymbol(canvas, 'qrcode', emp.code, { scale: 6 });
         const enlarge = () => openModal(`${emp.name} (${emp.code})`, `Employee Login QR · ${emp.role}`, 'qrcode', emp.code, { modalScale: 7 });
         card.querySelector('.canvas-wrap').onclick = enlarge;
         card.querySelector('.card-btn').onclick = enlarge;
@@ -498,7 +717,7 @@
           <div class="card-btns"><button class="card-btn" type="button">Enlarge for Screen Scan</button></div>
         `;
         const canvas = card.querySelector('canvas');
-        drawSymbol(canvas, 'qrcode', bin.qrCode, { scale: 3 });
+        drawSymbol(canvas, 'qrcode', bin.qrCode, { scale: 6 });
         const enlarge = () => openModal(bin.qrCode, bin.label, 'qrcode', bin.qrCode, { modalScale: 7 });
         card.querySelector('.canvas-wrap').onclick = enlarge;
         card.querySelector('.card-btn').onclick = enlarge;
@@ -521,7 +740,7 @@
           <div class="card-btns"><button class="card-btn" type="button">Enlarge for Screen Scan</button></div>
         `;
         const canvas = card.querySelector('canvas');
-        drawSymbol(canvas, 'code128', loc.barcode, { scale: 2, height: 14 });
+        drawSymbol(canvas, 'code128', loc.barcode, { scale: 4, height: 14 });
         const enlarge = () => openModal(`Location ${loc.barcode}`, `${loc.zone} · Aisle ${loc.aisle}`, 'code128', loc.barcode, { modalScale: 4, height: 18 });
         card.querySelector('.canvas-wrap').onclick = enlarge;
         card.querySelector('.card-btn').onclick = enlarge;
@@ -538,6 +757,8 @@
         const humanGs1 = buildGs1Human(prod.gtin, prod.expiryDate, prod.batchLot, serial);
         const rawGs1 = buildGs1Raw(prod.gtin, prod.expiryDate, prod.batchLot, serial);
 
+        const showDm = packFormat === 'both' || packFormat === 'dm';
+        const showQr = packFormat === 'both' || packFormat === 'qr';
         const card = document.createElement('article');
         card.className = `label-card ${prod.isExpired ? 'expired' : ''}`;
         card.innerHTML = `
@@ -546,31 +767,51 @@
             ${prod.isExpired ? '<span class="pill-mini exp">EXPIRED DEMO PACK</span>' : ''}
           </div>
           <div class="label-title">${prod.name}</div>
-          <div class="canvas-wrap" title="GS1 DataMatrix — click to enlarge"><canvas class="dm-canvas"></canvas></div>
+          <div class="sym-pair">
+            ${showDm ? '<div class="sym-slot"><div class="canvas-wrap dm-wrap" title="GS1 DataMatrix — click to enlarge"><canvas class="dm-canvas"></canvas></div><span class="sym-caption">GS1 DataMatrix</span></div>' : ''}
+            ${showQr ? '<div class="sym-slot"><div class="canvas-wrap qr-wrap" title="GS1 QR Code — click to enlarge"><canvas class="qr-canvas"></canvas></div><span class="sym-caption">GS1 QR</span></div>' : ''}
+          </div>
           <div class="label-code">${prod.sku}</div>
           <div class="label-meta">
-            GTIN: ${prod.gtin}<br/>
-            Batch: ${prod.batchLot} · Exp: ${prod.expiryDate}<br/>
+            GTIN: ${prod.gtin} · Batch: ${prod.batchLot} · Exp: ${prod.expiryDate}<br/>
             Serial: <strong>${serial}</strong>
           </div>
           <div class="card-btns">
-            <button class="card-btn btn-gs1" type="button">Enlarge GS1</button>
+            <button class="card-btn btn-gs1" type="button">Enlarge DM</button>
+            <button class="card-btn btn-gs1qr" type="button">Enlarge GS1 QR</button>
             <button class="card-btn btn-sku" type="button">Plain SKU</button>
             <button class="card-btn btn-new" type="button">New Serial</button>
           </div>
         `;
-        const canvas = card.querySelector('.dm-canvas');
-        drawSymbol(canvas, 'gs1datamatrix', humanGs1, { scale: 3, fallbackText: rawGs1 });
+        const dmCanvas = card.querySelector('.dm-canvas');
+        if (dmCanvas) {
+          drawSymbol(dmCanvas, 'gs1datamatrix', humanGs1, { scale: 6, fallbackText: rawGs1 });
+        }
+        const qrCanvas = card.querySelector('.qr-canvas');
+        if (qrCanvas) {
+          drawSymbol(qrCanvas, 'qrcode', rawGs1, { scale: 6 });
+        }
 
         const enlargeGs1 = () => openModal(
           `${prod.name} (GS1 DataMatrix)`,
           humanGs1,
           'gs1datamatrix',
           humanGs1,
-          { modalScale: 6, fallbackText: rawGs1 }
+          { modalScale: 8, fallbackText: rawGs1 }
         );
-        card.querySelector('.canvas-wrap').onclick = enlargeGs1;
+        const enlargeGs1Qr = () => openModal(
+          `${prod.name} (GS1 QR Code)`,
+          humanGs1,
+          'qrcode',
+          rawGs1,
+          { modalScale: 7 }
+        );
+        const dmWrap = card.querySelector('.dm-wrap');
+        if (dmWrap) dmWrap.onclick = enlargeGs1;
+        const qrWrap = card.querySelector('.qr-wrap');
+        if (qrWrap) qrWrap.onclick = enlargeGs1Qr;
         card.querySelector('.btn-gs1').onclick = enlargeGs1;
+        card.querySelector('.btn-gs1qr').onclick = enlargeGs1Qr;
         card.querySelector('.btn-sku').onclick = () => openModal(
           `${prod.name} (Plain SKU)`,
           `${prod.sku} · Loc ${prod.locationBarcode}`,
@@ -588,6 +829,11 @@
 
     function applySectionFilter(target) {
       let visibleCount = 0;
+      const setupEl = document.getElementById('sec-setup');
+      setupEl.style.display = target === 'setup' ? 'block' : 'none';
+      setupEl.classList.remove('print-page-break');
+      if (target === 'setup') visibleCount += 1;
+
       ['employees', 'bins', 'locations', 'packs'].forEach((sec) => {
         const el = document.getElementById(`sec-${sec}`);
         const visible = target === 'all' || target === sec;
@@ -605,7 +851,17 @@
       });
     });
 
+    document.querySelectorAll('.fmt-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.fmt-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        packFormat = btn.dataset.fmt;
+        if (labelData) renderPacks(labelData.products || []);
+      });
+    });
+
     async function init() {
+      renderSetupCodes();
       applySectionFilter('all');
       const res = await fetch('/api/labels');
       labelData = await res.json();

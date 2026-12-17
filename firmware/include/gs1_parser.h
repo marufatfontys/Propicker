@@ -21,10 +21,24 @@ inline bool isAllDigits(const String& s, size_t start, size_t len) {
   return true;
 }
 
-inline bool looksLikeGs1(const String& raw) {
+inline String stripAimPrefix(const String& raw) {
   String s = raw;
   s.trim();
-  if (s.startsWith("]d2") || s.startsWith("]D2")) return true;
+  if (s.length() >= 3 && s.charAt(0) == ']') {
+    char c1 = s.charAt(1);
+    char c2 = s.charAt(2);
+    if (((c1 == 'd' || c1 == 'D') && c2 == '2') ||
+        ((c1 == 'Q' || c1 == 'q') && c2 == '3') ||
+        ((c1 == 'C' || c1 == 'c') && c2 == '1')) {
+      return s.substring(3);
+    }
+  }
+  return s;
+}
+
+inline bool looksLikeGs1(const String& raw) {
+  String s = stripAimPrefix(raw);
+  if (s.startsWith("(01)") && isAllDigits(s, 4, 14)) return true;
   return s.length() >= 16 && s.startsWith("01") && isAllDigits(s, 2, 14);
 }
 
@@ -53,11 +67,14 @@ inline String normalizeExpiry(const String& yymmdd) {
   return String(buf);
 }
 
-inline int findNextVariableAi(const String& s, int from, int maxLen) {
+inline int findNextVariableAi(const String& s, int from, int maxLen, const String& currentAi) {
+  if (currentAi == "21") {
+    return static_cast<int>(s.length());
+  }
   int limit = min(from + maxLen, static_cast<int>(s.length()) - 2);
+  const String targetAi = (currentAi == "10") ? "21" : "10";
   for (int p = from + 1; p <= limit; ++p) {
-    String two = s.substring(p, p + 2);
-    if (two == "10" || two == "21") {
+    if (s.substring(p, p + 2) == targetAi) {
       return p;
     }
   }
@@ -66,11 +83,7 @@ inline int findNextVariableAi(const String& s, int from, int maxLen) {
 
 inline Gs1Pack parse(const String& raw) {
   Gs1Pack out;
-  String s = raw;
-  s.trim();
-  if (s.startsWith("]d2") || s.startsWith("]D2")) {
-    s = s.substring(3);
-  }
+  String s = stripAimPrefix(raw);
   // Strip spaces/newlines while preserving 0x1D (GS / FNC1)
   String cleaned;
   cleaned.reserve(s.length());
@@ -80,6 +93,31 @@ inline Gs1Pack parse(const String& raw) {
     cleaned += c;
   }
   s = cleaned;
+
+  // Normalize parenthesized human-readable GS1 e.g. (01)...(17)...(10)...(21)...
+  if (s.startsWith("(01)")) {
+    String norm;
+    norm.reserve(s.length() + 4);
+    int pos = 0;
+    while (pos < static_cast<int>(s.length())) {
+      if (s.charAt(pos) == '(') {
+        int close = s.indexOf(')', pos + 1);
+        if (close < 0) return out;
+        String ai = s.substring(pos + 1, close);
+        int nextOpen = s.indexOf('(', close + 1);
+        String val = (nextOpen < 0) ? s.substring(close + 1) : s.substring(close + 1, nextOpen);
+        norm += ai;
+        norm += val;
+        if ((ai == "10" || ai == "21") && nextOpen >= 0) {
+          norm += static_cast<char>(0x1D);
+        }
+        pos = (nextOpen < 0) ? static_cast<int>(s.length()) : nextOpen;
+      } else {
+        return out;
+      }
+    }
+    s = norm;
+  }
 
   if (s.length() < 16 || !s.startsWith("01") || !isAllDigits(s, 2, 14)) {
     return out;
@@ -108,7 +146,7 @@ inline Gs1Pack parse(const String& raw) {
         val = s.substring(i, gsPos);
         i = gsPos + 1;
       } else {
-        int end = findNextVariableAi(s, i, 20);
+        int end = findNextVariableAi(s, i, 20, ai);
         val = s.substring(i, end);
         i = end;
       }

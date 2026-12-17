@@ -25,8 +25,11 @@ abstract final class Gs1Parser {
   static const Map<String, int> _variableAis = {'10': 20, '21': 20};
 
   static bool looksLikeGs1(String raw) {
-    final s = raw.trim();
-    if (RegExp(r'^\]d2', caseSensitive: false).hasMatch(s)) return true;
+    final s = raw.trim().replaceFirst(
+      RegExp(r'^\](d2|q3|c1)', caseSensitive: false),
+      '',
+    );
+    if (RegExp(r'^\(01\)\d{14}').hasMatch(s)) return true;
     return RegExp(r'^01\d{14}').hasMatch(s);
   }
 
@@ -57,17 +60,36 @@ abstract final class Gs1Parser {
     return '$year-${mm.toString().padLeft(2, '0')}-${resolvedDay.toString().padLeft(2, '0')}';
   }
 
-  static int _findNextAi(String s, int from, int maxLen) {
+  static int _findNextAi(String s, int from, int maxLen, String currentAi) {
+    if (currentAi == '21') return s.length;
+    final targetAi = currentAi == '10' ? '21' : '10';
     final limit = (from + maxLen < s.length - 2) ? from + maxLen : s.length - 2;
     for (var p = from + 1; p <= limit; p++) {
-      if (_variableAis.containsKey(s.substring(p, p + 2))) return p;
+      if (s.substring(p, p + 2) == targetAi) return p;
     }
     return s.length;
   }
 
   static Gs1PackData? parse(String raw) {
-    var s = raw.trim().replaceFirst(RegExp(r'^\]d2', caseSensitive: false), '');
+    var s = raw
+        .trim()
+        .replaceFirst(RegExp(r'^\](d2|q3|c1)', caseSensitive: false), '');
     s = s.replaceAll(RegExp(r'\s+'), '');
+    if (s.startsWith('(01)')) {
+      final matches = RegExp(r'\((\d{2})\)([^(]+)').allMatches(s).toList();
+      if (matches.isEmpty) return null;
+      final buf = StringBuffer();
+      for (var idx = 0; idx < matches.length; idx++) {
+        final ai = matches[idx].group(1)!;
+        final val = matches[idx].group(2)!;
+        buf.write(ai);
+        buf.write(val);
+        if (_variableAis.containsKey(ai) && idx < matches.length - 1) {
+          buf.write(_gs);
+        }
+      }
+      s = buf.toString();
+    }
     if (!RegExp(r'^01\d{14}').hasMatch(s)) return null;
 
     final fields = <String, String>{};
@@ -87,7 +109,7 @@ abstract final class Gs1Parser {
           fields[ai] = s.substring(i, gsPos);
           i = gsPos + 1;
         } else {
-          final end = _findNextAi(s, i, _variableAis[ai] ?? 20);
+          final end = _findNextAi(s, i, _variableAis[ai] ?? 20, ai);
           fields[ai] = s.substring(i, end);
           i = end;
         }

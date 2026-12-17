@@ -3,8 +3,8 @@ const VARIABLE_AIS = { '10': 20, '21': 20 };
 const FIXED_AIS = { '01': 14, '11': 6, '12': 6, '13': 6, '15': 6, '17': 6 };
 
 export function looksLikeGs1(raw) {
-  const s = String(raw ?? '').trim();
-  if (/^\]d2/i.test(s)) return true;
+  const s = String(raw ?? '').trim().replace(/^\]?(d2|q3|c1)/i, (m) => (m.startsWith(']') ? '' : m));
+  if (/^\(01\)\d{14}/.test(s)) return true;
   return /^01\d{14}/.test(s);
 }
 
@@ -34,18 +34,27 @@ export function isExpired(isoDate, nowMs = Date.now()) {
   return isoDate.slice(0, 10) < todayIsoDate(nowMs);
 }
 
-function findNextAi(s, from, maxLen) {
+function findNextAi(s, from, maxLen, currentAi) {
+  if (currentAi === '21') return s.length;
+  const targetAi = currentAi === '10' ? '21' : '10';
   const limit = Math.min(from + maxLen, s.length - 2);
   for (let p = from + 1; p <= limit; p++) {
-    if (s.slice(p, p + 2) in VARIABLE_AIS) return p;
+    if (s.slice(p, p + 2) === targetAi) return p;
   }
   return s.length;
 }
 
 export function parseGs1(raw) {
   let s = String(raw ?? '').trim();
-  s = s.replace(/^\]d2/i, '');
+  s = s.replace(/^](d2|q3|c1)/i, '');
   s = s.replace(/\s+/g, '');
+  if (s.startsWith('(01)')) {
+    const parts = [...s.matchAll(/\((\d{2})\)([^(]+)/g)];
+    if (!parts.length) return null;
+    s = parts
+      .map((m, idx) => `${m[1]}${m[2]}${m[1] in VARIABLE_AIS && idx < parts.length - 1 ? GS : ''}`)
+      .join('');
+  }
   if (!/^01\d{14}/.test(s)) return null;
 
   const fields = {};
@@ -65,7 +74,7 @@ export function parseGs1(raw) {
         fields[ai] = s.slice(i, gsPos);
         i = gsPos + 1;
       } else {
-        const end = findNextAi(s, i, VARIABLE_AIS[ai] ?? 20);
+        const end = findNextAi(s, i, VARIABLE_AIS[ai] ?? 20, ai);
         fields[ai] = s.slice(i, end);
         i = end;
       }
