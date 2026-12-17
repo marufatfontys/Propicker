@@ -8,11 +8,9 @@
 namespace {
 volatile bool g_touchIrq = false;
 
-constexpr int16_t DRAG_STEP_PX         = 24;   // Vertical drag pixels per live scroll step
-constexpr int16_t SWIPE_Y_THRESHOLD_PX = 20;   // Quick vertical flick threshold on release
-constexpr int16_t SWIPE_X_THRESHOLD_PX = 48;   // Horizontal back-swipe threshold on release
-constexpr uint32_t RELEASE_TIMEOUT_MS  = 80;   // Consider finger lifted if no INT for 80 ms
-constexpr uint32_t SCROLL_COOLDOWN_MS  = 85;   // Smooth pace for continuous drag-scrolling
+constexpr int16_t TAP_SLOP_PX           = 14;   // Movement above this cancels a tap and starts drag
+constexpr int16_t BACK_SWIPE_MIN_X      = 54;   // Horizontal swipe-right distance to go back
+constexpr uint32_t RELEASE_TIMEOUT_MS   = 55;   // Snappy lift detection when CST816 stops pulsing INT
 
 void IRAM_ATTR onTouchInterrupt() {
   g_touchIrq = true;
@@ -32,12 +30,11 @@ bool TouchCST816::begin() {
   pinMode(TOUCH_INT, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(TOUCH_INT), onTouchInterrupt, FALLING);
 
-  // Probe CST816 on I2C 0x15 (note: CST816 may sleep until touched, so non-fatal if NACK)
   Wire.beginTransmission(TOUCH_I2C_ADDR);
   uint8_t err = Wire.endTransmission();
   initialized_ = true;
   if (err == 0) {
-    Serial.println("[Touch] CST816 detected at I2C 0x15 (tap + swipe/scroll enabled)");
+    Serial.println("[Touch] CST816 detected at I2C 0x15 (continuous 1:1 smooth touch enabled)");
   } else {
     Serial.println("[Touch] CST816 initialized (waiting for first touch interrupt)");
   }
@@ -68,7 +65,6 @@ bool TouchCST816::readTouchPoint(uint8_t& fingerNum, uint16_t& rawX, uint16_t& r
 }
 
 void TouchCST816::mapToLandscape(uint16_t rawX, uint16_t rawY, int16_t& lx, int16_t& ly) const {
-  // Map portrait CST816 coordinates (170x320) to landscape rotation = 1 (320x170)
   lx = static_cast<int16_t>(rawY);
   ly = static_cast<int16_t>(LCD_WIDTH_RAW - static_cast<int16_t>(rawX));
 
@@ -83,58 +79,43 @@ void TouchCST816::mapToLandscape(uint16_t rawX, uint16_t rawY, int16_t& lx, int1
   ly = constrain(ly, static_cast<int16_t>(0), static_cast<int16_t>(SCREEN_H - 1));
 }
 
-bool TouchCST816::finalizeGesture(TouchEvent& out, uint32_t nowMs) {
+bool TouchCST816::emitRelease(TouchSample& out, uint32_t nowMs) {
   tracking_ = false;
-  if (dragScrolled_) {
-    dragScrolled_ = false;
-    return false;
-  }
+  const int16_t totalDx = lastX_ - startX_;
+  const int16_t totalDy = lastY_ - startY_;
+  const int16_t adx = abs(totalDx);
+  const int16_t ady = abs(totalDy);
 
-  const int16_t dx = lastX_ - startX_;
-  const int16_t dy = lastY_ - startY_;
-  const int16_t adx = abs(dx);
-  const int16_t ady = abs(dy);
+  out.phase = TouchPhase::Up;
+  out.x = lastX_;
+  out.y = lastY_;
+  out.startX = startX_;
+  out.startY = startY_;
+  out.dx = 0;
+  out.dy = 0;
+  out.totalDx = totalDx;
+  out.totalDy = totalDy;
+  out.isBackSwipe = (totalDx >= BACK_SWIPE_MIN_X && adx > (ady * 3) / 2);
 
-  if (ady >= SWIPE_Y_THRESHOLD_PX && ady >= adx) {
-    out.type = (dy < 0) ? TouchEventType::SwipeUp : TouchEventType::SwipeDown;
-    out.x = lastX_;
-    out.y = lastY_;
-    lastScrollMs_ = nowMs;
-    return true;
-  }
-
-  if (adx >= SWIPE_X_THRESHOLD_PX && adx > (ady * 3) / 2) {
-    out.type = (dx > 0) ? TouchEventType::SwipeRight : TouchEventType::SwipeLeft;
-    out.x = lastX_;
-    out.y = lastY_;
+  if (!movedBeyondTap_ && !out.isBackSwipe && (nowMs - lastTapMs_) >= TOUCH_DEBOUNCE_MS) {
+    out.isTap = true;
     lastTapMs_ = nowMs;
-    return true;
+  } else {
+    out.isTap = false;
   }
-
-  if ((nowMs - lastTapMs_) < TOUCH_DEBOUNCE_MS) {
-    return false;
-  }
-  lastTapMs_ = nowMs;
-  out.type = TouchEventType::Tap;
-  out.x = startX_;
-  out.y = startY_;
+  movedBeyondTap_ = false;
   return true;
 }
 
-bool TouchCST816::pollEvent(TouchEvent& out, uint32_t nowMs) {
-  out = TouchEvent{};
-  if (!initialized_) {
-    return false;
-  }
+bool TouchCST816::poll(TouchSample& out, uint32_t nowMs) {
+  out = TouchSample{};
+  if (!initialized_) return false;
 
-  // If finger was tracking and CST816 stopped firing interrupts, finalize as lift
   if (tracking_ && !g_touchIrq && (nowMs - lastPressSeenMs_) >= RELEASE_TIMEOUT_MS) {
-    return finalizeGesture(out, nowMs);
+    return emitRelease(out, nowMs);
   }
 
-  if (!g_touchIrq) {
-    return false;
-  }
+  if (!g_touchIrq) return false;
   g_touchIrq = false;
 
   uint8_t fingerNum = 0;
@@ -145,9 +126,7 @@ bool TouchCST816::pollEvent(TouchEvent& out, uint32_t nowMs) {
   }
 
   if (fingerNum == 0) {
-    if (tracking_) {
-      return finalizeGesture(out, nowMs);
-    }
+    if (tracking_) return emitRelease(out, nowMs);
     return false;
   }
 
@@ -158,31 +137,39 @@ bool TouchCST816::pollEvent(TouchEvent& out, uint32_t nowMs) {
 
   if (!tracking_) {
     tracking_ = true;
-    dragScrolled_ = false;
+    movedBeyondTap_ = false;
     startX_ = lx;
     startY_ = ly;
-    anchorY_ = ly;
     lastX_ = lx;
     lastY_ = ly;
-    return false;
-  }
 
-  lastX_ = lx;
-  lastY_ = ly;
-
-  // Live drag-to-scroll: step immediately as finger moves vertically across the screen
-  const int16_t stepDy = ly - anchorY_;
-  const int16_t totalDx = abs(lx - startX_);
-  if (abs(stepDy) >= DRAG_STEP_PX && abs(ly - startY_) >= totalDx &&
-      (nowMs - lastScrollMs_) >= SCROLL_COOLDOWN_MS) {
-    anchorY_ = ly;
-    dragScrolled_ = true;
-    lastScrollMs_ = nowMs;
-    out.type = (stepDy < 0) ? TouchEventType::SwipeUp : TouchEventType::SwipeDown;
+    out.phase = TouchPhase::Down;
     out.x = lx;
     out.y = ly;
+    out.startX = lx;
+    out.startY = ly;
     return true;
   }
 
-  return false;
+  const int16_t dx = lx - lastX_;
+  const int16_t dy = ly - lastY_;
+  lastX_ = lx;
+  lastY_ = ly;
+
+  const int16_t totalDx = lx - startX_;
+  const int16_t totalDy = ly - startY_;
+  if (abs(totalDx) >= TAP_SLOP_PX || abs(totalDy) >= TAP_SLOP_PX) {
+    movedBeyondTap_ = true;
+  }
+
+  out.phase = TouchPhase::Move;
+  out.x = lx;
+  out.y = ly;
+  out.startX = startX_;
+  out.startY = startY_;
+  out.dx = dx;
+  out.dy = dy;
+  out.totalDx = totalDx;
+  out.totalDy = totalDy;
+  return true;
 }

@@ -74,38 +74,127 @@ void splitCsvIntoVector(const String& csv, std::vector<String>& out) {
 
 }  // namespace
 
-CloudSyncClient::CloudSyncClient(AppState& state) : state_(state) {}
+CloudSyncClient::CloudSyncClient(AppState& state, SemaphoreHandle_t stateMutex)
+    : state_(state), stateMutex_(stateMutex) {}
 
 void CloudSyncClient::begin() {
   WiFi.setAutoReconnect(true);
-  reconnectSta();
+  reconnectRequested_ = true;
+
+  // Pin HTTPS/TLS sync to Core 0 so Core 1 UI & touch run uninterrupted at 60 FPS
+  xTaskCreatePinnedToCore(
+      taskEntry,
+      "CloudSync",
+      12288,
+      this,
+      1,
+      &taskHandle_,
+      0);
+  Serial.println("[CloudSync] Background HTTPS sync task started on Core 0");
 }
 
 void CloudSyncClient::reconnectSta() {
-  if (state_.cloud.staSsid.isEmpty()) return;
-  Serial.printf("[CloudSync] Connecting Wi-Fi STA to '%s'...\n", state_.cloud.staSsid.c_str());
+  reconnectRequested_ = true;
+}
+
+void CloudSyncClient::doReconnectSta(const String& ssid, const String& pass) {
+  if (ssid.isEmpty()) return;
+  Serial.printf("[CloudSync] Connecting Wi-Fi STA to '%s'...\n", ssid.c_str());
   WiFi.disconnect(false, false);
-  WiFi.begin(state_.cloud.staSsid.c_str(), state_.cloud.staPass.c_str());
+  WiFi.begin(ssid.c_str(), pass.c_str());
   lastStaReconnectMs_ = millis();
 }
 
-void CloudSyncClient::loop(uint32_t nowMs) {
-  if (!state_.cloud.hasCloudUrl() || state_.cloud.staSsid.isEmpty()) return;
+void CloudSyncClient::taskEntry(void* arg) {
+  static_cast<CloudSyncClient*>(arg)->taskLoop();
+}
 
-  if (WiFi.status() != WL_CONNECTED) {
-    if ((nowMs - lastStaReconnectMs_) >= 15000UL) {
-      reconnectSta();
+void CloudSyncClient::taskLoop() {
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(50));
+
+    String staSsid;
+    String staPass;
+    String cloudUrl;
+    String deviceKey;
+    String body;
+    bool shouldReconnect = false;
+    bool shouldSync = false;
+    const uint32_t nowMs = millis();
+
+    if (xSemaphoreTake(stateMutex_, pdMS_TO_TICKS(100)) == pdTRUE) {
+      staSsid = state_.cloud.staSsid;
+      staPass = state_.cloud.staPass;
+      cloudUrl = state_.cloud.cloudUrl;
+      deviceKey = state_.cloud.deviceKey;
+
+      if (reconnectRequested_) {
+        reconnectRequested_ = false;
+        shouldReconnect = !staSsid.isEmpty();
+      } else if (!staSsid.isEmpty() && WiFi.status() != WL_CONNECTED &&
+                 (nowMs - lastStaReconnectMs_) >= 15000UL) {
+        shouldReconnect = true;
+      }
+
+      if (!shouldReconnect && !staSsid.isEmpty() && !cloudUrl.isEmpty() &&
+          WiFi.status() == WL_CONNECTED) {
+        bool due = state_.immediateCloudSyncRequested ||
+                   (nowMs - lastAttemptMs_) >= CLOUD_SYNC_INTERVAL_MS;
+        if (due) {
+          state_.immediateCloudSyncRequested = false;
+          lastAttemptMs_ = nowMs;
+          body = buildSyncPayload(nowMs);
+          shouldSync = true;
+        }
+      }
+      xSemaphoreGive(stateMutex_);
     }
-    return;
+
+    if (shouldReconnect) {
+      doReconnectSta(staSsid, staPass);
+      continue;
+    }
+
+    if (!shouldSync) continue;
+
+    // Network/TLS I/O runs completely lock-free on Core 0!
+    String endpoint = cloudUrl + "/api/device/sync";
+    HTTPClient http;
+    http.setTimeout(CLOUD_HTTP_TIMEOUT_MS);
+    http.setConnectTimeout(CLOUD_HTTP_TIMEOUT_MS);
+
+    bool began = false;
+    WiFiClient plainClient;
+    WiFiClientSecure secureClient;
+    if (endpoint.startsWith("https://")) {
+      secureClient.setInsecure();
+      began = http.begin(secureClient, endpoint);
+    } else {
+      began = http.begin(plainClient, endpoint);
+    }
+    if (!began) continue;
+
+    http.addHeader("Content-Type", "application/json");
+    if (!deviceKey.isEmpty()) {
+      http.addHeader("X-Device-Key", deviceKey);
+    }
+
+    int statusCode = http.POST(body);
+    String resp;
+    if (statusCode == 200) {
+      resp = http.getString();
+    } else {
+      Serial.printf("[CloudSync] Sync HTTP %d -> caching locally in LittleFS\n", statusCode);
+    }
+    http.end();
+
+    if (statusCode == 200 && !resp.isEmpty()) {
+      if (xSemaphoreTake(stateMutex_, pdMS_TO_TICKS(500)) == pdTRUE) {
+        parseSyncResponse(resp, millis());
+        xSemaphoreGive(stateMutex_);
+      }
+    }
   }
-
-  bool due = state_.immediateCloudSyncRequested ||
-             (nowMs - lastAttemptMs_) >= CLOUD_SYNC_INTERVAL_MS;
-  if (!due) return;
-
-  state_.immediateCloudSyncRequested = false;
-  lastAttemptMs_ = nowMs;
-  performSync(nowMs);
 }
 
 String CloudSyncClient::buildSyncPayload(uint32_t nowMs) const {
@@ -131,44 +220,6 @@ String CloudSyncClient::buildSyncPayload(uint32_t nowMs) const {
   json += Storage::readCloudQueueAsJsonArray();
   json += "}";
   return json;
-}
-
-bool CloudSyncClient::performSync(uint32_t nowMs) {
-  String endpoint = state_.cloud.cloudUrl + "/api/device/sync";
-  String body = buildSyncPayload(nowMs);
-
-  HTTPClient http;
-  http.setTimeout(CLOUD_HTTP_TIMEOUT_MS);
-  http.setConnectTimeout(CLOUD_HTTP_TIMEOUT_MS);
-
-  bool began = false;
-  WiFiClient plainClient;
-  WiFiClientSecure secureClient;
-
-  if (endpoint.startsWith("https://")) {
-    secureClient.setInsecure();
-    began = http.begin(secureClient, endpoint);
-  } else {
-    began = http.begin(plainClient, endpoint);
-  }
-
-  if (!began) return false;
-
-  http.addHeader("Content-Type", "application/json");
-  if (!state_.cloud.deviceKey.isEmpty()) {
-    http.addHeader("X-Device-Key", state_.cloud.deviceKey);
-  }
-
-  int statusCode = http.POST(body);
-  if (statusCode == 200) {
-    String resp = http.getString();
-    http.end();
-    return parseSyncResponse(resp, millis());
-  }
-
-  Serial.printf("[CloudSync] Sync HTTP %d -> caching locally in LittleFS\n", statusCode);
-  http.end();
-  return false;
 }
 
 bool CloudSyncClient::parseSyncResponse(const String& resp, uint32_t nowMs) {
@@ -236,7 +287,6 @@ bool CloudSyncClient::parseSyncResponse(const String& resp, uint32_t nowMs) {
         Storage::parseAndSaveTasksPipe(tasksPipe, state_.tasks);
         state_.tasksLoadedForOrder = true;
 
-        // Preserve current task & Location/Unit stage if still pending
         bool restored = false;
         for (size_t i = 0; i < state_.tasks.size(); ++i) {
           if (state_.tasks[i].taskId == prevTaskId && state_.tasks[i].status == "pending") {

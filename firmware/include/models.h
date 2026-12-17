@@ -78,7 +78,14 @@ struct AppState {
   std::vector<EmployeeRecord> employees;
   std::vector<String> validBins;
   std::vector<OrderSummary> orders;
-  int queueScrollOffset = 0;
+  float queueScrollPx = 0.0f;
+  float queueScrollVel = 0.0f;
+  bool queueScrollTargetActive = false;
+  float queueScrollTargetPx = 0.0f;
+
+  // Tactile press highlight state (instant smartphone touch feedback)
+  int pressedActionId = 0;       // Cast from UiAction
+  int pressedOrderIndex = -1;    // Index within ordersForActiveMode()
 
   // Currently opened order & its tasks
   int activeOrderId = 0;

@@ -60,7 +60,7 @@ constexpr char     SCANNER_TRIGGER[]   = "~T.";
 // ============================================================================
 // Backlight PWM & Idle Dimming
 // ============================================================================
-constexpr uint32_t BL_PWM_FREQ           = 5000;
+constexpr uint32_t BL_PWM_FREQ           = 25000;  // 25 kHz flicker-free PWM
 constexpr uint8_t  BL_PWM_RES            = 8;
 constexpr uint8_t  BL_PWM_LEGACY_CHANNEL = 0;
 constexpr uint8_t  BL_PRESETS[]          = {100, 65, 35};
@@ -91,7 +91,7 @@ constexpr uint32_t CLOUD_SYNC_INTERVAL_MS     = 3000;  // Periodic HTTPS heartbe
 constexpr uint32_t CLOUD_HTTP_TIMEOUT_MS      = 3500;
 constexpr uint32_t FEEDBACK_BANNER_MS         = 2200;
 constexpr uint32_t BTN_DEBOUNCE_MS            = 220;
-constexpr uint32_t TOUCH_DEBOUNCE_MS          = 240;
+constexpr uint32_t TOUCH_DEBOUNCE_MS          = 140;
 
 constexpr size_t MAX_TASKS         = 40;
 constexpr size_t MAX_EVENTS_LOGGED = 200;

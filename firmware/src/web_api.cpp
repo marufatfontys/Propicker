@@ -59,7 +59,7 @@ void WebApiServer::begin() {
   esp_err_t cfgErr  = esp_wifi_set_config(WIFI_IF_AP, &apCfg);
   esp_err_t startErr = esp_wifi_start();
   delay(150);
-  WiFi.setTxPower(WIFI_POWER_15dBm);
+  WiFi.setTxPower(WIFI_POWER_13dBm);
 
   IPAddress apIp(192, 168, 4, 1);
   IPAddress gateway(192, 168, 4, 1);

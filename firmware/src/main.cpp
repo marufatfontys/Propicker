@@ -1,6 +1,9 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <math.h>
 
 #include "cloud_sync.h"
 #include "config.h"
@@ -19,11 +22,16 @@ DisplayUI g_display;
 TouchCST816 g_touch;
 BarcodeScanner g_scanner;
 WebApiServer g_webApi(g_state);
-CloudSyncClient g_cloudSync(g_state);
+SemaphoreHandle_t g_stateMutex = nullptr;
+CloudSyncClient* g_cloudSync = nullptr;
 
 bool g_lastBtnHigh = true;
 uint32_t g_lastBtnPressMs = 0;
 bool g_lastRenderedSynced = false;
+bool g_isDraggingScroll = false;
+bool g_wokeOnThisTouch = false;
+uint32_t g_lastPhysicsMs = 0;
+uint32_t g_lastDragRenderMs = 0;
 
 String makeBootId() {
   char buf[24];
@@ -90,14 +98,11 @@ void finishOrderAndReturnToQueue(uint32_t nowMs) {
   Serial.printf("[PharmaPick] Order %s complete — returning to queue\n", doneNumber.c_str());
 }
 
-void openOrderFromQueueRow(int rowOffset, uint32_t nowMs) {
+void openOrderByIndex(int idx, uint32_t nowMs) {
   auto list = g_state.ordersForActiveMode();
-  const int maxOffset = max(0, static_cast<int>(list.size()) - 3);
-  const int offset = constrain(g_state.queueScrollOffset, 0, maxOffset);
-  size_t idx = static_cast<size_t>(offset + rowOffset);
-  if (idx >= list.size()) return;
+  if (idx < 0 || static_cast<size_t>(idx) >= list.size()) return;
 
-  const OrderSummary* chosen = list[idx];
+  const OrderSummary* chosen = list[static_cast<size_t>(idx)];
   g_state.activeOrderId = chosen->id;
   g_state.activeOrderNumber = chosen->orderNumber;
   g_state.activeOrderCategory = chosen->category;
@@ -108,6 +113,8 @@ void openOrderFromQueueRow(int rowOffset, uint32_t nowMs) {
   g_state.pickStage = PickStage::Location;
   g_state.tasksLoadedForOrder = false;
   g_state.emptyConfirmArmed = false;
+  g_state.pressedActionId = 0;
+  g_state.pressedOrderIndex = -1;
   g_state.screen = ScreenMode::BinGate;
   g_state.immediateCloudSyncRequested = true;  // Prefetch walk-ordered tasks while user scans bin!
   g_state.uiDirty = true;
@@ -353,40 +360,146 @@ void pollPhysicalButton(uint32_t nowMs) {
   g_lastBtnHigh = high;
 }
 
-void scrollOrderQueue(int delta) {
-  auto list = g_state.ordersForActiveMode();
-  const int maxOffset = max(0, static_cast<int>(list.size()) - 3);
-  int next = constrain(g_state.queueScrollOffset + delta, 0, maxOffset);
-  if (next != g_state.queueScrollOffset) {
-    g_state.queueScrollOffset = next;
+void clearPressHighlight() {
+  if (g_state.pressedActionId != 0 || g_state.pressedOrderIndex != -1) {
+    g_state.pressedActionId = 0;
+    g_state.pressedOrderIndex = -1;
     g_state.uiDirty = true;
-    Serial.printf("[Touch] OrderQueue scroll -> %d/%d\n", next, maxOffset);
+  }
+}
+
+void startSmoothScrollBy(float deltaPx) {
+  float maxPx = g_display.maxOrderScrollPx(g_state);
+  float base = g_state.queueScrollTargetActive ? g_state.queueScrollTargetPx : g_state.queueScrollPx;
+  float target = constrain(base + deltaPx, 0.0f, maxPx);
+  g_state.queueScrollVel = 0.0f;
+  g_state.queueScrollTargetPx = target;
+  g_state.queueScrollTargetActive = true;
+}
+
+void tickScrollPhysics(uint32_t nowMs) {
+  if (g_state.screen != ScreenMode::OrderQueue) return;
+  if ((nowMs - g_lastPhysicsMs) < 16) return;  // 60 FPS physics step
+  g_lastPhysicsMs = nowMs;
+
+  if (g_isDraggingScroll) return;
+
+  const float maxPx = g_display.maxOrderScrollPx(g_state);
+  const float prevPx = g_state.queueScrollPx;
+
+  if (g_state.queueScrollTargetActive) {
+    float diff = g_state.queueScrollTargetPx - g_state.queueScrollPx;
+    if (fabsf(diff) < 0.6f) {
+      g_state.queueScrollPx = g_state.queueScrollTargetPx;
+      g_state.queueScrollTargetActive = false;
+    } else {
+      g_state.queueScrollPx += diff * 0.30f;
+    }
+  } else if (g_state.queueScrollPx < 0.0f) {
+    // Elastic rubber-band bounce back at top edge
+    g_state.queueScrollVel = 0.0f;
+    g_state.queueScrollPx *= 0.72f;
+    if (fabsf(g_state.queueScrollPx) < 0.5f) g_state.queueScrollPx = 0.0f;
+  } else if (g_state.queueScrollPx > maxPx) {
+    // Elastic rubber-band bounce back at bottom edge
+    g_state.queueScrollVel = 0.0f;
+    float over = g_state.queueScrollPx - maxPx;
+    over *= 0.72f;
+    g_state.queueScrollPx = (over < 0.5f) ? maxPx : (maxPx + over);
+  } else if (fabsf(g_state.queueScrollVel) > 0.35f) {
+    // Smooth iOS-like momentum coasting with friction
+    g_state.queueScrollPx += g_state.queueScrollVel;
+    g_state.queueScrollVel *= 0.88f;
+    if (g_state.queueScrollPx < -26.0f) {
+      g_state.queueScrollPx = -26.0f;
+      g_state.queueScrollVel = 0.0f;
+    } else if (g_state.queueScrollPx > maxPx + 26.0f) {
+      g_state.queueScrollPx = maxPx + 26.0f;
+      g_state.queueScrollVel = 0.0f;
+    }
+  } else {
+    g_state.queueScrollVel = 0.0f;
+  }
+
+  if (fabsf(g_state.queueScrollPx - prevPx) >= 0.35f) {
+    g_state.uiDirty = true;
   }
 }
 
 void pollTouchActions(uint32_t nowMs) {
-  TouchEvent ev;
-  if (!g_touch.pollEvent(ev, nowMs)) return;
+  TouchSample ev;
+  if (!g_touch.poll(ev, nowMs)) return;
 
-  if (g_display.markActivityAndWake(nowMs)) {
-    g_state.uiDirty = true;
-    return;
-  }
+  if (ev.phase == TouchPhase::Down) {
+    if (g_display.markActivityAndWake(nowMs)) {
+      g_wokeOnThisTouch = true;
+      g_state.uiDirty = true;
+      return;
+    }
+    g_wokeOnThisTouch = false;
+    g_isDraggingScroll = false;
 
-  // Handle swipe/drag gestures
-  if (ev.type == TouchEventType::SwipeUp) {
-    if (g_state.screen == ScreenMode::OrderQueue) {
-      scrollOrderQueue(+1);  // Finger moves up -> scroll down through list (phone-style)
+    // Immediately stop momentum coasting on touch-down (just like a phone)
+    g_state.queueScrollVel = 0.0f;
+    g_state.queueScrollTargetActive = false;
+
+    // Instant tactile press highlight
+    UiAction hitBtn = g_display.hitTest(ev.x, ev.y, g_state.screen);
+    int hitOrder = g_display.hitTestOrderIndex(ev.x, ev.y, g_state);
+    g_state.pressedActionId = static_cast<int>(hitBtn);
+    g_state.pressedOrderIndex = (hitBtn == UiAction::None) ? hitOrder : -1;
+    if (g_state.pressedActionId != 0 || g_state.pressedOrderIndex != -1) {
+      g_state.uiDirty = true;
     }
     return;
   }
-  if (ev.type == TouchEventType::SwipeDown) {
-    if (g_state.screen == ScreenMode::OrderQueue) {
-      scrollOrderQueue(-1);  // Finger moves down -> scroll up through list
+
+  if (g_wokeOnThisTouch) {
+    if (ev.phase == TouchPhase::Up) g_wokeOnThisTouch = false;
+    return;
+  }
+
+  if (ev.phase == TouchPhase::Move) {
+    // Live 1:1 finger-tracking vertical scroll on OrderQueue
+    if (g_state.screen == ScreenMode::OrderQueue &&
+        ev.startY >= DisplayUI::ORDER_VIEWPORT_TOP &&
+        ev.startY < DisplayUI::ORDER_VIEWPORT_BOTTOM) {
+      if (!g_isDraggingScroll && abs(ev.totalDy) >= 7 && abs(ev.totalDy) >= abs(ev.totalDx)) {
+        g_isDraggingScroll = true;
+        clearPressHighlight();
+      }
+      if (g_isDraggingScroll && ev.dy != 0) {
+        const float maxPx = g_display.maxOrderScrollPx(g_state);
+        float delta = -static_cast<float>(ev.dy);  // Finger up => content scrolls down
+        // Gentle rubber-band resistance past top/bottom limits
+        if ((g_state.queueScrollPx < 0.0f && delta < 0.0f) ||
+            (g_state.queueScrollPx > maxPx && delta > 0.0f)) {
+          delta *= 0.32f;
+        }
+        g_state.queueScrollPx = constrain(g_state.queueScrollPx + delta, -34.0f, maxPx + 34.0f);
+        g_state.queueScrollVel = g_state.queueScrollVel * 0.40f + delta * 0.60f;
+        if ((nowMs - g_lastDragRenderMs) >= 14) {
+          g_lastDragRenderMs = nowMs;
+          g_state.uiDirty = true;
+        }
+      }
+    } else if (abs(ev.totalDx) >= 14 || abs(ev.totalDy) >= 14) {
+      clearPressHighlight();
     }
     return;
   }
-  if (ev.type == TouchEventType::SwipeRight) {
+
+  // TouchPhase::Up
+  bool wasDragging = g_isDraggingScroll;
+  g_isDraggingScroll = false;
+  clearPressHighlight();
+
+  if (wasDragging) {
+    // Release into momentum/rubber-band physics
+    return;
+  }
+
+  if (ev.isBackSwipe) {
     if (g_state.screen == ScreenMode::OrderQueue) {
       g_state.screen = ScreenMode::ModeSelect;
       g_state.uiDirty = true;
@@ -398,9 +511,19 @@ void pollTouchActions(uint32_t nowMs) {
     }
     return;
   }
-  if (ev.type != TouchEventType::Tap) return;
 
-  UiAction action = g_display.hitTest(ev.x, ev.y, g_state.screen);
+  if (!ev.isTap) return;
+
+  // Check button tap first, then scrolled order card tap
+  UiAction action = g_display.hitTest(ev.startX, ev.startY, g_state.screen);
+  if (action == UiAction::None && g_state.screen == ScreenMode::OrderQueue) {
+    int orderIdx = g_display.hitTestOrderIndex(ev.startX, ev.startY, g_state);
+    if (orderIdx >= 0) {
+      openOrderByIndex(orderIdx, nowMs);
+      return;
+    }
+  }
+
   switch (action) {
     case UiAction::Brightness:
       g_display.cycleBrightness(nowMs);
@@ -411,14 +534,18 @@ void pollTouchActions(uint32_t nowMs) {
       break;
     case UiAction::ModeAmbient:
       g_state.activeMode = "ambient";
-      g_state.queueScrollOffset = 0;
+      g_state.queueScrollPx = 0.0f;
+      g_state.queueScrollVel = 0.0f;
+      g_state.queueScrollTargetActive = false;
       g_state.screen = ScreenMode::OrderQueue;
       g_state.immediateCloudSyncRequested = true;
       g_state.uiDirty = true;
       break;
     case UiAction::ModeCool:
       g_state.activeMode = "cool";
-      g_state.queueScrollOffset = 0;
+      g_state.queueScrollPx = 0.0f;
+      g_state.queueScrollVel = 0.0f;
+      g_state.queueScrollTargetActive = false;
       g_state.screen = ScreenMode::OrderQueue;
       g_state.immediateCloudSyncRequested = true;
       g_state.uiDirty = true;
@@ -447,19 +574,10 @@ void pollTouchActions(uint32_t nowMs) {
       g_state.uiDirty = true;
       break;
     case UiAction::QueuePrev:
-      scrollOrderQueue(-1);
+      startSmoothScrollBy(-DisplayUI::ORDER_ROW_PITCH * 2.0f);
       break;
     case UiAction::QueueNext:
-      scrollOrderQueue(+1);
-      break;
-    case UiAction::QueueRow0:
-      openOrderFromQueueRow(0, nowMs);
-      break;
-    case UiAction::QueueRow1:
-      openOrderFromQueueRow(1, nowMs);
-      break;
-    case UiAction::QueueRow2:
-      openOrderFromQueueRow(2, nowMs);
+      startSmoothScrollBy(+DisplayUI::ORDER_ROW_PITCH * 2.0f);
       break;
     case UiAction::Empty:
       handleEmptyButton(nowMs);
@@ -538,7 +656,7 @@ void pollSerialCommands(uint32_t nowMs) {
         g_state.uiDirty = true;
         Serial.printf("[CFG] Saved STA='%s' URL='%s'. Reconnecting...\n",
                       g_state.cloud.staSsid.c_str(), g_state.cloud.cloudUrl.c_str());
-        g_cloudSync.reconnectSta();
+        if (g_cloudSync) g_cloudSync->reconnectSta();
       } else {
         Serial.println("[CFG] Usage: CFG|<ssid>|<pass>|<cloudUrl>");
       }
@@ -592,9 +710,14 @@ void setup() {
   g_touch.begin();
   g_scanner.begin();
 
-  g_webApi.setOnConfigUpdated([]() { g_cloudSync.reconnectSta(); });
+  g_stateMutex = xSemaphoreCreateMutex();
+  g_cloudSync = new CloudSyncClient(g_state, g_stateMutex);
+
+  g_webApi.setOnConfigUpdated([]() {
+    if (g_cloudSync) g_cloudSync->reconnectSta();
+  });
   g_webApi.begin();
-  g_cloudSync.begin();
+  g_cloudSync->begin();
 
   g_lastRenderedSynced = g_state.isSynced(nowMs);
   g_display.render(g_state, nowMs);
@@ -604,52 +727,60 @@ void setup() {
 void loop() {
   uint32_t nowMs = millis();
 
-  pollSerialCommands(nowMs);
-  g_webApi.handleClient();
-  g_cloudSync.loop(nowMs);
-  nowMs = millis();  // Refresh after potentially blocking HTTPS sync so timers/sync checks stay accurate
-  pollPhysicalButton(nowMs);
-  pollTouchActions(nowMs);
+  if (xSemaphoreTake(g_stateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    pollSerialCommands(nowMs);
+    g_webApi.handleClient();
+    pollPhysicalButton(nowMs);
+    pollTouchActions(nowMs);
+    tickScrollPhysics(nowMs);
 
-  String scannedCode;
-  if (g_scanner.pollBarcode(scannedCode, nowMs)) {
-    handleScannedBarcode(scannedCode, nowMs);
+    String scannedCode;
+    if (g_scanner.pollBarcode(scannedCode, nowMs)) {
+      handleScannedBarcode(scannedCode, nowMs);
+    }
+
+    // Auto-disarm two-tap EMPTY confirmation after 4s
+    if (g_state.emptyConfirmArmed && nowMs >= g_state.emptyArmedUntilMs) {
+      g_state.emptyConfirmArmed = false;
+      g_state.uiDirty = true;
+    }
+
+    // Auto-return to Order Queue once order-complete banner finishes
+    if (g_state.returnToQueuePending && nowMs >= g_state.returnToQueueAtMs) {
+      g_state.returnToQueuePending = false;
+      g_state.screen = ScreenMode::OrderQueue;
+      g_state.queueScrollPx = 0.0f;
+      g_state.queueScrollVel = 0.0f;
+      g_state.queueScrollTargetActive = false;
+      g_state.immediateCloudSyncRequested = true;
+      g_state.uiDirty = true;
+    }
+
+    if (g_state.feedback.active && nowMs >= g_state.feedback.expiresAtMs) {
+      g_state.feedback.active = false;
+      g_state.uiDirty = true;
+    }
+
+    const bool syncedNow = g_state.isSynced(nowMs);
+    if (syncedNow != g_lastRenderedSynced) {
+      g_lastRenderedSynced = syncedNow;
+      g_state.uiDirty = true;
+    }
+
+    bool wasDimmed = g_display.isDimmed();
+    g_display.updateIdleDim(nowMs);
+    if (!wasDimmed && g_display.isDimmed()) {
+      g_state.uiDirty = true;
+    }
+
+    if (g_state.uiDirty) {
+      g_display.render(g_state, nowMs);
+      g_state.uiDirty = false;
+    }
+    g_display.tick(nowMs);
+
+    xSemaphoreGive(g_stateMutex);
   }
 
-  // Auto-disarm two-tap EMPTY confirmation after 4s
-  if (g_state.emptyConfirmArmed && nowMs >= g_state.emptyArmedUntilMs) {
-    g_state.emptyConfirmArmed = false;
-    g_state.uiDirty = true;
-  }
-
-  // Auto-return to Order Queue once order-complete banner finishes
-  if (g_state.returnToQueuePending && nowMs >= g_state.returnToQueueAtMs) {
-    g_state.returnToQueuePending = false;
-    g_state.screen = ScreenMode::OrderQueue;
-    g_state.queueScrollOffset = 0;
-    g_state.immediateCloudSyncRequested = true;
-    g_state.uiDirty = true;
-  }
-
-  if (g_state.feedback.active && nowMs >= g_state.feedback.expiresAtMs) {
-    g_state.feedback.active = false;
-    g_state.uiDirty = true;
-  }
-
-  const bool syncedNow = g_state.isSynced(nowMs);
-  if (syncedNow != g_lastRenderedSynced) {
-    g_lastRenderedSynced = syncedNow;
-    g_state.uiDirty = true;
-  }
-
-  bool wasDimmed = g_display.isDimmed();
-  g_display.updateIdleDim(nowMs);
-  if (!wasDimmed && g_display.isDimmed()) {
-    g_state.uiDirty = true;
-  }
-
-  if (g_state.uiDirty) {
-    g_display.render(g_state, nowMs);
-    g_state.uiDirty = false;
-  }
+  vTaskDelay(1);  // Clean 1ms yield so Core 0 sync and IDLE WDT stay ultra-happy
 }

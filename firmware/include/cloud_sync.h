@@ -1,22 +1,29 @@
 #pragma once
 
 #include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 #include "models.h"
 
 class CloudSyncClient {
  public:
-  explicit CloudSyncClient(AppState& state);
+  CloudSyncClient(AppState& state, SemaphoreHandle_t stateMutex);
   void begin();
-  void loop(uint32_t nowMs);
   void reconnectSta();
 
  private:
-  bool performSync(uint32_t nowMs);
+  static void taskEntry(void* arg);
+  void taskLoop();
+  void doReconnectSta(const String& ssid, const String& pass);
   String buildSyncPayload(uint32_t nowMs) const;
   bool parseSyncResponse(const String& body, uint32_t nowMs);
 
   AppState& state_;
+  SemaphoreHandle_t stateMutex_;
+  TaskHandle_t taskHandle_ = nullptr;
+  volatile bool reconnectRequested_ = false;
   uint32_t lastAttemptMs_ = 0;
   uint32_t lastStaReconnectMs_ = 0;
 };
