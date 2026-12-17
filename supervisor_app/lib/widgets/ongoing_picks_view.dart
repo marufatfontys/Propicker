@@ -159,22 +159,33 @@ class OngoingPicksView extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    o.orderNumber,
-                                    style: const TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.accent,
+                              SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          o.orderNumber,
+                                          style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppColors.accent,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        ModePill(mode: o.mode),
+                                      ],
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  ModePill(mode: o.mode),
-                                  const Spacer(),
-                                  CategoryPill(category: o.category),
-                                ],
+                                    CategoryPill(category: o.category),
+                                  ],
+                                ),
                               ),
                               const SizedBox(height: 10),
                               Text(
@@ -220,7 +231,7 @@ class OngoingPicksView extends StatelessWidget {
                                 child: LinearProgressIndicator(
                                   value: o.progress,
                                   minHeight: 7,
-                                  backgroundColor: AppColors.surface,
+                                  backgroundColor: AppColors.border,
                                   valueColor: const AlwaysStoppedAnimation(
                                     AppColors.accent,
                                   ),

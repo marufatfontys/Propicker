@@ -47,48 +47,83 @@ void main() {
     });
   });
 
-  group('MonitorScreen full monitoring tabs', () {
-    testWidgets('renders Order Queue, Productivity Graph, Ongoing, Completed, and Stock tabs in Demo Mode', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 1024);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+  group('MonitorScreen light theme & clickable KPI block navigation', () {
+    testWidgets(
+      'uses light theme and navigates all 5 sections via clickable KPI blocks in Demo Mode',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1024);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      final ctrl = MonitorController(autoStartPolling: false);
-      addTearDown(ctrl.dispose);
+        final theme = buildSupervisorTheme();
+        expect(theme.brightness, Brightness.light);
+        expect(theme.scaffoldBackgroundColor, AppColors.background);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildSupervisorTheme(),
-          home: MonitorScreen(controller: ctrl),
-        ),
-      );
+        final ctrl = MonitorController(autoStartPolling: false);
+        addTearDown(ctrl.dispose);
 
-      expect(find.text('PharmaPick Supervisor'), findsOneWidget);
-      expect(find.text('Picking Productivity (Products / Hour)'), findsOneWidget);
-      expect(find.text('Live Order Queue'), findsOneWidget);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: MonitorScreen(controller: ctrl),
+          ),
+        );
 
-      // Enable Demo Mode
-      await tester.tap(find.byType(Switch));
-      await tester.pumpAndSettle();
+        expect(find.text('PharmaPick Supervisor'), findsOneWidget);
+        // All 5 big clickable KPI blocks are always visible
+        expect(find.text('Open Orders'), findsOneWidget);
+        expect(find.text('Now Being Picked'), findsOneWidget);
+        expect(find.text('Completed Picks'), findsOneWidget);
+        expect(find.text('Products / Hour'), findsOneWidget);
+        expect(find.text('Stock / Expiry'), findsOneWidget);
+        // Old small top tab labels are removed
+        expect(find.text('Order Queue & Overview'), findsNothing);
+        expect(find.text('Stock & Packing Bins'), findsNothing);
+        // Default view (Block 0) shows Live Order Queue
+        expect(find.text('Live Order Queue'), findsOneWidget);
 
-      expect(find.textContaining('WRISTBAND SYNCED'), findsOneWidget);
-      expect(find.text('RX-1001'), findsWidgets);
+        // Enable Demo Mode
+        await tester.tap(find.byType(Switch));
+        await tester.pumpAndSettle();
 
-      // Switch to Completed & Audit tab
-      await tester.tap(find.text('Completed & Audit Log'));
-      await tester.pumpAndSettle();
-      expect(find.text('Completed Picks & GS1 Recall Audit Trail'), findsOneWidget);
-      expect(find.text('RX-1000'), findsWidgets);
+        expect(find.textContaining('WRISTBAND SYNCED'), findsOneWidget);
+        expect(find.text('RX-1001'), findsWidgets);
 
-      // Switch to Stock & Packing Bins tab
-      await tester.tap(find.text('Stock & Packing Bins'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Medicine Stock & Expiry Tracking'), findsOneWidget);
-      expect(find.text('EXPIRED'), findsOneWidget);
-      expect(find.text('LOW STOCK'), findsOneWidget);
-    });
+        // Click Block 1: Now Being Picked
+        await tester.tap(find.text('Now Being Picked'));
+        await tester.pumpAndSettle();
+        expect(ctrl.selectedTab, 1);
+        expect(find.text('ESP32-S3 Wearable Scanner Live Session'), findsOneWidget);
+
+        // Click Block 2: Completed Picks
+        await tester.tap(find.text('Completed Picks'));
+        await tester.pumpAndSettle();
+        expect(ctrl.selectedTab, 2);
+        expect(find.text('Completed Picks & GS1 Recall Audit Trail'), findsOneWidget);
+        expect(find.text('RX-1000'), findsWidgets);
+
+        // Click Block 3: Products / Hour
+        await tester.tap(find.text('Products / Hour'));
+        await tester.pumpAndSettle();
+        expect(ctrl.selectedTab, 3);
+        expect(find.text('Picking Productivity (Products / Hour)'), findsOneWidget);
+        expect(find.text('Hourly Shift Throughput Breakdown'), findsOneWidget);
+
+        // Click Block 4: Stock / Expiry
+        await tester.tap(find.text('Stock / Expiry'));
+        await tester.pumpAndSettle();
+        expect(ctrl.selectedTab, 4);
+        expect(find.textContaining('Medicine Stock & Expiry Tracking'), findsOneWidget);
+        expect(find.text('EXPIRED'), findsOneWidget);
+        expect(find.text('LOW STOCK'), findsOneWidget);
+
+        // Click Block 0: Open Orders (return to queue)
+        await tester.tap(find.text('Open Orders'));
+        await tester.pumpAndSettle();
+        expect(ctrl.selectedTab, 0);
+        expect(find.text('Live Order Queue'), findsOneWidget);
+      },
+    );
   });
 }

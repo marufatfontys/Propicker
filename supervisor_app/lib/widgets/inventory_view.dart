@@ -224,7 +224,7 @@ class _InventoryViewState extends State<InventoryView> {
                                       child: LinearProgressIndicator(
                                         value: stockRatio,
                                         minHeight: 5,
-                                        backgroundColor: AppColors.surface,
+                                        backgroundColor: AppColors.border,
                                         valueColor:
                                             AlwaysStoppedAnimation(stockColor),
                                       ),

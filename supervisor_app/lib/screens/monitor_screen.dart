@@ -8,6 +8,7 @@ import '../widgets/inventory_view.dart';
 import '../widgets/ongoing_picks_view.dart';
 import '../widgets/overview_queue_view.dart';
 import '../widgets/pick_run_dialog.dart';
+import '../widgets/productivity_view.dart';
 import '../widgets/supervisor_header.dart';
 
 class MonitorScreen extends StatefulWidget {
@@ -103,13 +104,14 @@ class _MonitorScreenState extends State<MonitorScreen> {
                             ),
                             const SizedBox(height: 12),
                           ],
+                          _KpiNavGrid(controller: _controller),
+                          const SizedBox(height: 18),
                           IndexedStack(
-                            index: _controller.selectedTab,
+                            index: _controller.selectedTab.clamp(0, 4),
                             children: [
                               OverviewQueueView(
                                 controller: _controller,
                                 onOpenPickRun: _openPickRun,
-                                onFeedback: _showSnack,
                               ),
                               OngoingPicksView(
                                 controller: _controller,
@@ -119,6 +121,9 @@ class _MonitorScreenState extends State<MonitorScreen> {
                               CompletedAuditView(
                                 controller: _controller,
                                 onFeedback: _showSnack,
+                              ),
+                              ProductivityView(
+                                controller: _controller,
                               ),
                               InventoryView(
                                 controller: _controller,
@@ -186,7 +191,7 @@ class _DemoStrip extends StatelessWidget {
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: AppColors.success,
-                  foregroundColor: AppColors.background,
+                  foregroundColor: Colors.white,
                 ),
                 onPressed: () async =>
                     onFeedback(await controller.demoSimulatePick()),
@@ -207,7 +212,7 @@ class _DemoStrip extends StatelessWidget {
                   backgroundColor:
                       dead ? AppColors.warning : AppColors.surfaceElevated,
                   foregroundColor:
-                      dead ? AppColors.background : AppColors.textPrimary,
+                      dead ? Colors.white : AppColors.textPrimary,
                 ),
                 onPressed: () async =>
                     onFeedback(await controller.demoToggleDeadZone()),
@@ -268,6 +273,239 @@ class _Banner extends StatelessWidget {
               onPressed: onClose,
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _KpiNavGrid extends StatelessWidget {
+  const _KpiNavGrid({required this.controller});
+  final MonitorController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final snap = controller.snapshot;
+    final kpis = snap.kpis;
+    final selected = controller.selectedTab.clamp(0, 4);
+    final freeBins = snap.bins.where((b) => b.status == 'available').length;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final cols = w >= 1080 ? 5 : (w >= 680 ? 3 : 2);
+        const gap = 12.0;
+        final itemW = (w - gap * (cols - 1)) / cols;
+
+        final cards = [
+          _ClickableKpiCard(
+            label: 'Open Orders',
+            value: '${kpis.openOrders}',
+            sub: 'Waiting in priority queue',
+            icon: Icons.assignment_outlined,
+            color: AppColors.accent,
+            selected: selected == 0,
+            onTap: () => controller.setTab(0),
+          ),
+          _ClickableKpiCard(
+            label: 'Now Being Picked',
+            value: '${kpis.ongoingOrders}',
+            sub: snap.device.activePicker.isNotEmpty
+                ? 'Wristband: ${snap.device.activePicker}'
+                : 'Active floor pickers',
+            icon: Icons.qr_code_scanner_rounded,
+            color: AppColors.accent,
+            selected: selected == 1,
+            onTap: () => controller.setTab(1),
+          ),
+          _ClickableKpiCard(
+            label: 'Completed Picks',
+            value: '${kpis.completedOrders}',
+            sub: 'Recall trail & audit log',
+            icon: Icons.check_circle_outline_rounded,
+            color: AppColors.success,
+            selected: selected == 2,
+            onTap: () => controller.setTab(2),
+          ),
+          _ClickableKpiCard(
+            label: 'Products / Hour',
+            value: '${kpis.avgUnitsPerHour}',
+            sub: 'Current hr: ${kpis.currentHourUnits} units',
+            icon: Icons.speed_rounded,
+            color: AppColors.success,
+            selected: selected == 3,
+            onTap: () => controller.setTab(3),
+          ),
+          _ClickableKpiCard(
+            label: 'Stock / Expiry',
+            value: '${kpis.lowStockCount}',
+            sub: snap.bins.isEmpty
+                ? '${kpis.emptyBinsFlagged} empty bin skips'
+                : '${kpis.emptyBinsFlagged} empty · $freeBins/${snap.bins.length} bins free',
+            icon: Icons.inventory_2_outlined,
+            color: kpis.lowStockCount > 0
+                ? AppColors.warning
+                : AppColors.success,
+            selected: selected == 4,
+            onTap: () => controller.setTab(4),
+          ),
+        ];
+
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: cards
+              .map((card) => SizedBox(width: itemW, child: card))
+              .toList(),
+        );
+      },
+    );
+  }
+}
+
+class _ClickableKpiCard extends StatelessWidget {
+  const _ClickableKpiCard({
+    required this.label,
+    required this.value,
+    required this.sub,
+    required this.icon,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final String sub;
+  final IconData icon;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bgColor = selected
+        ? Color.alphaBlend(color.withValues(alpha: 0.07), AppColors.surface)
+        : AppColors.surface;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? color : AppColors.border,
+            width: selected ? 2 : 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: selected
+                  ? color.withValues(alpha: 0.14)
+                  : const Color(0x0A0F172A),
+              blurRadius: selected ? 14 : 6,
+              offset: Offset(0, selected ? 4 : 2),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(14),
+            hoverColor: color.withValues(alpha: 0.05),
+            splashColor: color.withValues(alpha: 0.12),
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: selected ? color : AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: selected ? 0.18 : 0.10),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(icon, size: 16, color: color),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        value,
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.textPrimary,
+                          fontFamily: 'monospace',
+                          height: 1.0,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (selected)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'ACTIVE',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                              color: color,
+                            ),
+                          ),
+                        )
+                      else
+                        Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          size: 12,
+                          color: AppColors.textSecondary.withValues(alpha: 0.55),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    sub,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

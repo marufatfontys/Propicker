@@ -33,7 +33,8 @@ class MonitorController extends ChangeNotifier {
   bool _demoMode = false;
   bool _serverReachable = false;
   String? _modeFilter; // null = all, 'ambient', 'cool'
-  int _selectedTab = 0; // 0: Overview & Queue, 1: Ongoing, 2: Completed & Audit, 3: Stock & Bins
+  // 0: Open Orders, 1: Now Being Picked, 2: Completed Picks, 3: Products/Hour, 4: Stock/Expiry
+  int _selectedTab = 0;
   int _lastSeenBurstId = 0;
   String? _syncNotice;
   DateTime? _lastPollAt;
