@@ -92,7 +92,9 @@ void finishOrderAndReturnToQueue(uint32_t nowMs) {
 
 void openOrderFromQueueRow(int rowOffset, uint32_t nowMs) {
   auto list = g_state.ordersForActiveMode();
-  size_t idx = static_cast<size_t>(g_state.queuePage * 3 + rowOffset);
+  const int maxOffset = max(0, static_cast<int>(list.size()) - 3);
+  const int offset = constrain(g_state.queueScrollOffset, 0, maxOffset);
+  size_t idx = static_cast<size_t>(offset + rowOffset);
   if (idx >= list.size()) return;
 
   const OrderSummary* chosen = list[idx];
@@ -351,16 +353,54 @@ void pollPhysicalButton(uint32_t nowMs) {
   g_lastBtnHigh = high;
 }
 
+void scrollOrderQueue(int delta) {
+  auto list = g_state.ordersForActiveMode();
+  const int maxOffset = max(0, static_cast<int>(list.size()) - 3);
+  int next = constrain(g_state.queueScrollOffset + delta, 0, maxOffset);
+  if (next != g_state.queueScrollOffset) {
+    g_state.queueScrollOffset = next;
+    g_state.uiDirty = true;
+    Serial.printf("[Touch] OrderQueue scroll -> %d/%d\n", next, maxOffset);
+  }
+}
+
 void pollTouchActions(uint32_t nowMs) {
-  int16_t tx = 0, ty = 0;
-  if (!g_touch.pollTap(tx, ty, nowMs)) return;
+  TouchEvent ev;
+  if (!g_touch.pollEvent(ev, nowMs)) return;
 
   if (g_display.markActivityAndWake(nowMs)) {
     g_state.uiDirty = true;
     return;
   }
 
-  UiAction action = g_display.hitTest(tx, ty, g_state.screen);
+  // Handle swipe/drag gestures
+  if (ev.type == TouchEventType::SwipeUp) {
+    if (g_state.screen == ScreenMode::OrderQueue) {
+      scrollOrderQueue(+1);  // Finger moves up -> scroll down through list (phone-style)
+    }
+    return;
+  }
+  if (ev.type == TouchEventType::SwipeDown) {
+    if (g_state.screen == ScreenMode::OrderQueue) {
+      scrollOrderQueue(-1);  // Finger moves down -> scroll up through list
+    }
+    return;
+  }
+  if (ev.type == TouchEventType::SwipeRight) {
+    if (g_state.screen == ScreenMode::OrderQueue) {
+      g_state.screen = ScreenMode::ModeSelect;
+      g_state.uiDirty = true;
+    } else if (g_state.screen == ScreenMode::BinGate) {
+      g_state.activeOrderId = 0;
+      g_state.activeOrderNumber = "";
+      g_state.screen = ScreenMode::OrderQueue;
+      g_state.uiDirty = true;
+    }
+    return;
+  }
+  if (ev.type != TouchEventType::Tap) return;
+
+  UiAction action = g_display.hitTest(ev.x, ev.y, g_state.screen);
   switch (action) {
     case UiAction::Brightness:
       g_display.cycleBrightness(nowMs);
@@ -371,14 +411,14 @@ void pollTouchActions(uint32_t nowMs) {
       break;
     case UiAction::ModeAmbient:
       g_state.activeMode = "ambient";
-      g_state.queuePage = 0;
+      g_state.queueScrollOffset = 0;
       g_state.screen = ScreenMode::OrderQueue;
       g_state.immediateCloudSyncRequested = true;
       g_state.uiDirty = true;
       break;
     case UiAction::ModeCool:
       g_state.activeMode = "cool";
-      g_state.queuePage = 0;
+      g_state.queueScrollOffset = 0;
       g_state.screen = ScreenMode::OrderQueue;
       g_state.immediateCloudSyncRequested = true;
       g_state.uiDirty = true;
@@ -407,20 +447,11 @@ void pollTouchActions(uint32_t nowMs) {
       g_state.uiDirty = true;
       break;
     case UiAction::QueuePrev:
-      if (g_state.queuePage > 0) {
-        g_state.queuePage--;
-        g_state.uiDirty = true;
-      }
+      scrollOrderQueue(-1);
       break;
-    case UiAction::QueueNext: {
-      auto list = g_state.ordersForActiveMode();
-      int maxPage = max(0, static_cast<int>((list.size() + 2) / 3) - 1);
-      if (g_state.queuePage < maxPage) {
-        g_state.queuePage++;
-        g_state.uiDirty = true;
-      }
+    case UiAction::QueueNext:
+      scrollOrderQueue(+1);
       break;
-    }
     case UiAction::QueueRow0:
       openOrderFromQueueRow(0, nowMs);
       break;
@@ -595,7 +626,7 @@ void loop() {
   if (g_state.returnToQueuePending && nowMs >= g_state.returnToQueueAtMs) {
     g_state.returnToQueuePending = false;
     g_state.screen = ScreenMode::OrderQueue;
-    g_state.queuePage = 0;
+    g_state.queueScrollOffset = 0;
     g_state.immediateCloudSyncRequested = true;
     g_state.uiDirty = true;
   }

@@ -78,7 +78,7 @@ struct AppState {
   std::vector<EmployeeRecord> employees;
   std::vector<String> validBins;
   std::vector<OrderSummary> orders;
-  int queuePage = 0;
+  int queueScrollOffset = 0;
 
   // Currently opened order & its tasks
   int activeOrderId = 0;

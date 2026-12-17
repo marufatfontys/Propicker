@@ -24,10 +24,10 @@ constexpr Rect RECT_MODE_COOL   = {164, 34, 150, 92};
 constexpr Rect RECT_MODE_LOGOUT = {6, 132, 140, 34};
 constexpr Rect RECT_MODE_SYNC   = {174, 132, 140, 34};
 
-// OrderQueue (3 rows/page)
-constexpr Rect RECT_Q_ROW0      = {6, 32, 308, 30};
-constexpr Rect RECT_Q_ROW1      = {6, 65, 308, 30};
-constexpr Rect RECT_Q_ROW2      = {6, 98, 308, 30};
+// OrderQueue (3 visible rows + right-edge scrollbar)
+constexpr Rect RECT_Q_ROW0      = {6, 32, 300, 30};
+constexpr Rect RECT_Q_ROW1      = {6, 65, 300, 30};
+constexpr Rect RECT_Q_ROW2      = {6, 98, 300, 30};
 constexpr Rect RECT_Q_MODE      = {6, 133, 76, 33};
 constexpr Rect RECT_Q_PREV      = {88, 133, 66, 33};
 constexpr Rect RECT_Q_NEXT      = {160, 133, 66, 33};
@@ -276,8 +276,8 @@ void DisplayUI::renderModeSelect(const AppState& state) {
 
 void DisplayUI::renderOrderQueue(const AppState& state) {
   auto list = state.ordersForActiveMode();
-  const int totalPages = max(1, static_cast<int>((list.size() + 2) / 3));
-  const int page = constrain(state.queuePage, 0, totalPages - 1);
+  const int maxOffset = max(0, static_cast<int>(list.size()) - 3);
+  const int offset = constrain(state.queueScrollOffset, 0, maxOffset);
   const Rect rows[3] = {RECT_Q_ROW0, RECT_Q_ROW1, RECT_Q_ROW2};
 
   if (list.empty()) {
@@ -293,7 +293,7 @@ void DisplayUI::renderOrderQueue(const AppState& state) {
     gfx_->print("Place orders on /portal or tap SYNC");
   } else {
     for (int i = 0; i < 3; ++i) {
-      size_t idx = static_cast<size_t>(page * 3 + i);
+      size_t idx = static_cast<size_t>(offset + i);
       if (idx >= list.size()) break;
       const OrderSummary* o = list[idx];
       const Rect& r = rows[i];
@@ -310,25 +310,41 @@ void DisplayUI::renderOrderQueue(const AppState& state) {
 
       gfx_->setTextColor(categoryColor(o->category));
       gfx_->setTextSize(1);
-      gfx_->setCursor(r.x + 146, r.y + 11);
+      gfx_->setCursor(r.x + 144, r.y + 11);
       String catUpper = o->category;
       catUpper.toUpperCase();
       gfx_->print(truncateText(catUpper, 9));
 
       gfx_->setTextColor(UiColors::MUTED);
-      gfx_->setCursor(r.x + 220, r.y + 11);
+      gfx_->setCursor(r.x + 216, r.y + 11);
       gfx_->printf("%d/%du", o->pickedQty, o->totalQty);
 
       gfx_->setTextColor(UiColors::CYAN);
       gfx_->setTextSize(2);
-      gfx_->setCursor(r.x + 286, r.y + 7);
+      gfx_->setCursor(r.x + 280, r.y + 7);
       gfx_->print(">");
+    }
+
+    // Visual right-edge scrollbar track & thumb
+    constexpr int16_t trackX = 310;
+    constexpr int16_t trackY = 32;
+    constexpr int16_t trackW = 5;
+    constexpr int16_t trackH = 96;
+    gfx_->fillRoundRect(trackX, trackY, trackW, trackH, 2, UiColors::BORDER);
+    if (list.size() > 3) {
+      int16_t thumbH = max(static_cast<int16_t>(22),
+                           static_cast<int16_t>((trackH * 3) / static_cast<int>(list.size())));
+      int16_t travel = trackH - thumbH;
+      int16_t thumbY = trackY + (maxOffset > 0 ? (travel * offset) / maxOffset : 0);
+      gfx_->fillRoundRect(trackX, thumbY, trackW, thumbH, 2, UiColors::CYAN);
+    } else {
+      gfx_->fillRoundRect(trackX, trackY, trackW, trackH, 2, UiColors::CYAN_DARK);
     }
   }
 
   drawButton(RECT_Q_MODE.x, RECT_Q_MODE.y, RECT_Q_MODE.w, RECT_Q_MODE.h, UiColors::BORDER, "MODE", 1);
-  drawButton(RECT_Q_PREV.x, RECT_Q_PREV.y, RECT_Q_PREV.w, RECT_Q_PREV.h, UiColors::BORDER, "< PREV", 1);
-  drawButton(RECT_Q_NEXT.x, RECT_Q_NEXT.y, RECT_Q_NEXT.w, RECT_Q_NEXT.h, UiColors::BORDER, "NEXT >", 1);
+  drawButton(RECT_Q_PREV.x, RECT_Q_PREV.y, RECT_Q_PREV.w, RECT_Q_PREV.h, UiColors::BORDER, "^ UP", 1);
+  drawButton(RECT_Q_NEXT.x, RECT_Q_NEXT.y, RECT_Q_NEXT.w, RECT_Q_NEXT.h, UiColors::BORDER, "v DN", 1);
   drawButton(RECT_Q_SYNC.x, RECT_Q_SYNC.y, RECT_Q_SYNC.w, RECT_Q_SYNC.h, UiColors::CYAN_DARK, "SYNC", 1);
 }
 
