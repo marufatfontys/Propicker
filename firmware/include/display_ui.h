@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <U8g2lib.h>
 #include <Arduino_GFX_Library.h>
 
 #include "models.h"
@@ -71,11 +72,15 @@ class DisplayUI {
   void applyRawDuty(uint8_t duty);
   int screenDepth(ScreenMode s) const;
 
-  String truncateText(const String& text, size_t maxChars) const;
+  String truncateToWidth(const String& text, const uint8_t* font, int16_t maxPx) const;
   uint16_t categoryColor(const String& category) const;
+  void drawText(int16_t x, int16_t baseY, const uint8_t* font, uint16_t color, const String& text);
+  void drawRightText(int16_t rightX, int16_t baseY, const uint8_t* font, uint16_t color, const String& text);
+  void drawCenteredText(int16_t rx, int16_t ry, int16_t rw, int16_t rh,
+                        const uint8_t* font, uint16_t color, const String& text);
   void drawHeader(const AppState& state, uint32_t nowMs, const String& centerLabel);
   void drawButton(int16_t x, int16_t y, int16_t w, int16_t h,
-                  uint16_t bg, const char* label, uint8_t textSize, bool pressed);
+                  uint16_t bg, const char* label, const uint8_t* font, bool pressed);
   void renderFrameToCanvas(const AppState& state, uint32_t nowMs);
   void compositeSlideFrame(uint32_t nowMs);
 

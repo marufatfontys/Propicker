@@ -46,6 +46,14 @@ constexpr Rect RECT_PICK_STOP   = {216, 132, 98, 34};
 constexpr size_t FB_BYTES = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) * sizeof(uint16_t);
 constexpr int16_t HEADER_H = 29;  // Anchored top bar during slide transitions
 
+// Crisp 1:1 native-PPI Helvetica proportional fonts (zero blocky pixel scaling!)
+const uint8_t* const FONT_XS   = u8g2_font_helvB08_tr;  // 8px bold (badges, header pills)
+const uint8_t* const FONT_SM   = u8g2_font_helvR10_tr;  // 10px regular (subtitles, meta)
+const uint8_t* const FONT_SM_B = u8g2_font_helvB10_tr;  // 10px bold (compact buttons, nav title)
+const uint8_t* const FONT_MD_B = u8g2_font_helvB12_tr;  // 12px bold (order IDs, buttons, items)
+const uint8_t* const FONT_LG_B = u8g2_font_helvB14_tr;  // 14px bold (headings, mode cards)
+const uint8_t* const FONT_XL_B = u8g2_font_helvB18_tr;  // 18px bold (shelf location code)
+
 uint16_t* allocFrameBuf() {
   uint16_t* ptr = static_cast<uint16_t*>(heap_caps_malloc(FB_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!ptr) {
@@ -219,10 +227,23 @@ UiAction DisplayUI::hitTest(int16_t x, int16_t y, ScreenMode screen) const {
   return UiAction::None;
 }
 
-String DisplayUI::truncateText(const String& text, size_t maxChars) const {
-  if (text.length() <= maxChars) return text;
-  if (maxChars <= 3) return text.substring(0, maxChars);
-  return text.substring(0, maxChars - 2) + "..";
+String DisplayUI::truncateToWidth(const String& text, const uint8_t* font, int16_t maxPx) const {
+  if (!gfx_ || text.isEmpty() || maxPx <= 0) return text;
+  gfx_->setFont(font);
+  gfx_->setTextSize(1);
+  int16_t x1 = 0, y1 = 0;
+  uint16_t w = 0, h = 0;
+  gfx_->getTextBounds(text, 0, 0, &x1, &y1, &w, &h);
+  if (static_cast<int16_t>(w) <= maxPx) return text;
+
+  String out = text;
+  while (out.length() > 1) {
+    out.remove(out.length() - 1);
+    String candidate = out + "..";
+    gfx_->getTextBounds(candidate, 0, 0, &x1, &y1, &w, &h);
+    if (static_cast<int16_t>(w) <= maxPx) return candidate;
+  }
+  return out;
 }
 
 uint16_t DisplayUI::categoryColor(const String& category) const {
@@ -232,25 +253,50 @@ uint16_t DisplayUI::categoryColor(const String& category) const {
   return UiColors::MUTED;
 }
 
+void DisplayUI::drawText(int16_t x, int16_t baseY, const uint8_t* font, uint16_t color, const String& text) {
+  gfx_->setFont(font);
+  gfx_->setTextSize(1);
+  gfx_->setTextColor(color);
+  gfx_->setCursor(x, baseY);
+  gfx_->print(text);
+}
+
+void DisplayUI::drawRightText(int16_t rightX, int16_t baseY, const uint8_t* font, uint16_t color, const String& text) {
+  gfx_->setFont(font);
+  gfx_->setTextSize(1);
+  int16_t x1 = 0, y1 = 0;
+  uint16_t w = 0, h = 0;
+  gfx_->getTextBounds(text, 0, 0, &x1, &y1, &w, &h);
+  gfx_->setTextColor(color);
+  gfx_->setCursor(rightX - static_cast<int16_t>(w) - x1, baseY);
+  gfx_->print(text);
+}
+
+void DisplayUI::drawCenteredText(int16_t rx, int16_t ry, int16_t rw, int16_t rh,
+                                 const uint8_t* font, uint16_t color, const String& text) {
+  gfx_->setFont(font);
+  gfx_->setTextSize(1);
+  int16_t x1 = 0, y1 = 0;
+  uint16_t w = 0, h = 0;
+  gfx_->getTextBounds(text, 0, 0, &x1, &y1, &w, &h);
+  int16_t cx = rx + (rw - static_cast<int16_t>(w)) / 2 - x1;
+  int16_t cy = ry + (rh - static_cast<int16_t>(h)) / 2 - y1;
+  gfx_->setTextColor(color);
+  gfx_->setCursor(cx, cy);
+  gfx_->print(text);
+}
+
 void DisplayUI::drawButton(int16_t x, int16_t y, int16_t w, int16_t h,
-                           uint16_t bg, const char* label, uint8_t textSize, bool pressed) {
+                           uint16_t bg, const char* label, const uint8_t* font, bool pressed) {
   uint16_t fill = pressed
                       ? (bg == UiColors::CYAN_DARK ? UiColors::CYAN_BRIGHT : UiColors::CARD_PRESSED)
                       : bg;
   uint16_t border = pressed ? UiColors::CYAN : UiColors::BORDER;
   int16_t dy = pressed ? 1 : 0;
 
-  gfx_->fillRoundRect(x, y + dy, w, h, 6, fill);
-  gfx_->drawRoundRect(x, y + dy, w, h, 6, border);
-  gfx_->setTextColor(UiColors::TEXT);
-  gfx_->setTextSize(textSize);
-  int16_t charW = 6 * textSize;
-  int16_t charH = 8 * textSize;
-  int16_t textW = static_cast<int16_t>(strlen(label)) * charW;
-  int16_t tx = x + max(static_cast<int16_t>(4), static_cast<int16_t>((w - textW) / 2));
-  int16_t ty = y + dy + (h - charH) / 2;
-  gfx_->setCursor(tx, ty);
-  gfx_->print(label);
+  gfx_->fillRoundRect(x, y + dy, w, h, 7, fill);
+  gfx_->drawRoundRect(x, y + dy, w, h, 7, border);
+  drawCenteredText(x, y + dy, w, h, font, UiColors::TEXT, label);
 }
 
 void DisplayUI::drawHeader(const AppState& state, uint32_t nowMs, const String& centerLabel) {
@@ -262,57 +308,39 @@ void DisplayUI::drawHeader(const AppState& state, uint32_t nowMs, const String& 
   uint16_t syncColor = synced ? UiColors::GREEN
                               : (state.unsyncedEvents > 0 ? UiColors::RED : UiColors::AMBER);
 
-  gfx_->fillRoundRect(4, 4, 96, 20, 4, syncColor);
-  gfx_->setTextColor(UiColors::BG);
-  gfx_->setTextSize(1);
-  gfx_->setCursor(10, 10);
-  gfx_->print(truncateText(syncLabel, 14));
+  gfx_->fillRoundRect(4, 4, 88, 20, 5, syncColor);
+  drawCenteredText(4, 4, 88, 20, FONT_XS, UiColors::BG, truncateToWidth(syncLabel, FONT_XS, 80));
 
-  gfx_->setTextColor(UiColors::TEXT);
-  gfx_->setTextSize(1);
-  gfx_->setCursor(108, 10);
-  gfx_->print(truncateText(centerLabel, 20));
+  String navTitle = truncateToWidth(centerLabel, FONT_SM_B, 140);
+  drawCenteredText(96, 2, 142, 24, FONT_SM_B, UiColors::TEXT, navTitle);
 
   bool blPressed = (state.pressedActionId == static_cast<int>(UiAction::Brightness));
-  gfx_->fillRoundRect(RECT_BL_BADGE.x, RECT_BL_BADGE.y + 2, RECT_BL_BADGE.w, 20, 4,
+  gfx_->fillRoundRect(RECT_BL_BADGE.x, RECT_BL_BADGE.y + 2, RECT_BL_BADGE.w, 20, 5,
                       blPressed ? UiColors::CARD_PRESSED : UiColors::BORDER);
   if (blPressed) {
-    gfx_->drawRoundRect(RECT_BL_BADGE.x, RECT_BL_BADGE.y + 2, RECT_BL_BADGE.w, 20, 4, UiColors::CYAN);
+    gfx_->drawRoundRect(RECT_BL_BADGE.x, RECT_BL_BADGE.y + 2, RECT_BL_BADGE.w, 20, 5, UiColors::CYAN);
   }
-  gfx_->setTextColor(UiColors::CYAN);
-  gfx_->setTextSize(1);
-  gfx_->setCursor(RECT_BL_BADGE.x + 8, 10);
-  gfx_->printf("BL:%3u%%", activeBrightnessPercent());
+  char blBuf[16];
+  snprintf(blBuf, sizeof(blBuf), "BL:%u%%", activeBrightnessPercent());
+  drawCenteredText(RECT_BL_BADGE.x, RECT_BL_BADGE.y + 2, RECT_BL_BADGE.w, 20, FONT_XS, UiColors::CYAN, blBuf);
 }
 
 void DisplayUI::renderLogin(const AppState& state) {
-  gfx_->fillRoundRect(6, 33, SCREEN_W - 12, 93, 6, UiColors::CARD);
-  gfx_->drawRoundRect(6, 33, SCREEN_W - 12, 93, 6, UiColors::CYAN);
+  gfx_->fillRoundRect(6, 33, SCREEN_W - 12, 93, 8, UiColors::CARD);
+  gfx_->drawRoundRect(6, 33, SCREEN_W - 12, 93, 8, UiColors::CYAN);
 
-  gfx_->setTextColor(UiColors::MUTED);
-  gfx_->setTextSize(1);
-  gfx_->setCursor(92, 43);
-  gfx_->print("PHARMAPICK WRISTBAND");
+  drawCenteredText(6, 38, SCREEN_W - 12, 16, FONT_XS, UiColors::MUTED, "PHARMAPICK WRISTBAND");
+  drawCenteredText(6, 56, SCREEN_W - 12, 24, FONT_LG_B, UiColors::CYAN, "Scan Employee QR");
+  drawCenteredText(6, 84, SCREEN_W - 12, 16, FONT_SM, UiColors::TEXT, "Hold badge in front of scanner");
 
-  gfx_->setTextColor(UiColors::CYAN);
-  gfx_->setTextSize(2);
-  gfx_->setCursor(38, 62);
-  gfx_->print("SCAN EMPLOYEE QR");
-
-  gfx_->setTextColor(UiColors::TEXT);
-  gfx_->setTextSize(1);
-  gfx_->setCursor(54, 88);
-  gfx_->print("Hold badge in front of scanner");
-
-  gfx_->setTextColor(UiColors::MUTED);
-  gfx_->setCursor(34, 108);
   String setupHint = state.cloud.hasCloudUrl()
-                         ? ("Cloud Ready - Setup 192.168.4.1")
-                         : ("Setup WiFi/Cloud: http://192.168.4.1");
-  gfx_->print(truncateText(setupHint, 42));
+                         ? "Cloud Ready  |  Setup: 192.168.4.1"
+                         : "Setup WiFi/Cloud: http://192.168.4.1";
+  drawCenteredText(6, 104, SCREEN_W - 12, 16, FONT_XS, UiColors::MUTED,
+                   truncateToWidth(setupHint, FONT_XS, SCREEN_W - 24));
 
   drawButton(RECT_LOGIN_SCAN.x, RECT_LOGIN_SCAN.y, RECT_LOGIN_SCAN.w, RECT_LOGIN_SCAN.h,
-             UiColors::CYAN_DARK, "SCAN BADGE (~T.)", 2,
+             UiColors::CYAN_DARK, "SCAN BADGE (~T.)", FONT_MD_B,
              state.pressedActionId == static_cast<int>(UiAction::Scan));
 }
 
@@ -323,50 +351,32 @@ void DisplayUI::renderModeSelect(const AppState& state) {
   bool coolPressed = (state.pressedActionId == static_cast<int>(UiAction::ModeCool));
 
   // Left Card: AMBIENT
-  gfx_->fillRoundRect(RECT_MODE_AMB.x, RECT_MODE_AMB.y + (ambPressed ? 1 : 0),
-                      RECT_MODE_AMB.w, RECT_MODE_AMB.h, 8,
+  int16_t ay = RECT_MODE_AMB.y + (ambPressed ? 1 : 0);
+  gfx_->fillRoundRect(RECT_MODE_AMB.x, ay, RECT_MODE_AMB.w, RECT_MODE_AMB.h, 9,
                       ambPressed ? UiColors::CARD_PRESSED : UiColors::CARD);
-  gfx_->drawRoundRect(RECT_MODE_AMB.x, RECT_MODE_AMB.y + (ambPressed ? 1 : 0),
-                      RECT_MODE_AMB.w, RECT_MODE_AMB.h, 8,
+  gfx_->drawRoundRect(RECT_MODE_AMB.x, ay, RECT_MODE_AMB.w, RECT_MODE_AMB.h, 9,
                       ambPressed ? UiColors::TEXT : UiColors::AMBER);
-  gfx_->setTextColor(UiColors::AMBER);
-  gfx_->setTextSize(2);
-  gfx_->setCursor(RECT_MODE_AMB.x + 28, RECT_MODE_AMB.y + 18 + (ambPressed ? 1 : 0));
-  gfx_->print("AMBIENT");
-  gfx_->setTextColor(UiColors::MUTED);
-  gfx_->setTextSize(1);
-  gfx_->setCursor(RECT_MODE_AMB.x + 22, RECT_MODE_AMB.y + 46 + (ambPressed ? 1 : 0));
-  gfx_->print("Zone 1.x Shelf-Stable");
-  gfx_->setTextColor(UiColors::TEXT);
-  gfx_->setTextSize(2);
-  gfx_->setCursor(RECT_MODE_AMB.x + 26, RECT_MODE_AMB.y + 64 + (ambPressed ? 1 : 0));
-  gfx_->printf("%d open", ambCount);
+  drawCenteredText(RECT_MODE_AMB.x, ay + 12, RECT_MODE_AMB.w, 22, FONT_LG_B, UiColors::AMBER, "AMBIENT");
+  drawCenteredText(RECT_MODE_AMB.x, ay + 40, RECT_MODE_AMB.w, 16, FONT_SM, UiColors::MUTED, "Zone 1.x Shelf");
+  drawCenteredText(RECT_MODE_AMB.x, ay + 62, RECT_MODE_AMB.w, 20, FONT_MD_B, UiColors::TEXT,
+                   String(ambCount) + (ambCount == 1 ? " open order" : " open orders"));
 
   // Right Card: COOL
-  gfx_->fillRoundRect(RECT_MODE_COOL.x, RECT_MODE_COOL.y + (coolPressed ? 1 : 0),
-                      RECT_MODE_COOL.w, RECT_MODE_COOL.h, 8,
+  int16_t cy = RECT_MODE_COOL.y + (coolPressed ? 1 : 0);
+  gfx_->fillRoundRect(RECT_MODE_COOL.x, cy, RECT_MODE_COOL.w, RECT_MODE_COOL.h, 9,
                       coolPressed ? UiColors::CARD_PRESSED : UiColors::CARD);
-  gfx_->drawRoundRect(RECT_MODE_COOL.x, RECT_MODE_COOL.y + (coolPressed ? 1 : 0),
-                      RECT_MODE_COOL.w, RECT_MODE_COOL.h, 8,
+  gfx_->drawRoundRect(RECT_MODE_COOL.x, cy, RECT_MODE_COOL.w, RECT_MODE_COOL.h, 9,
                       coolPressed ? UiColors::TEXT : UiColors::CYAN);
-  gfx_->setTextColor(UiColors::CYAN);
-  gfx_->setTextSize(2);
-  gfx_->setCursor(RECT_MODE_COOL.x + 48, RECT_MODE_COOL.y + 18 + (coolPressed ? 1 : 0));
-  gfx_->print("COOL");
-  gfx_->setTextColor(UiColors::MUTED);
-  gfx_->setTextSize(1);
-  gfx_->setCursor(RECT_MODE_COOL.x + 26, RECT_MODE_COOL.y + 46 + (coolPressed ? 1 : 0));
-  gfx_->print("Zone 2.x Cold-Chain");
-  gfx_->setTextColor(UiColors::TEXT);
-  gfx_->setTextSize(2);
-  gfx_->setCursor(RECT_MODE_COOL.x + 26, RECT_MODE_COOL.y + 64 + (coolPressed ? 1 : 0));
-  gfx_->printf("%d open", coolCount);
+  drawCenteredText(RECT_MODE_COOL.x, cy + 12, RECT_MODE_COOL.w, 22, FONT_LG_B, UiColors::CYAN, "COOL");
+  drawCenteredText(RECT_MODE_COOL.x, cy + 40, RECT_MODE_COOL.w, 16, FONT_SM, UiColors::MUTED, "Zone 2.x Cold");
+  drawCenteredText(RECT_MODE_COOL.x, cy + 62, RECT_MODE_COOL.w, 20, FONT_MD_B, UiColors::TEXT,
+                   String(coolCount) + (coolCount == 1 ? " open order" : " open orders"));
 
   drawButton(RECT_MODE_LOGOUT.x, RECT_MODE_LOGOUT.y, RECT_MODE_LOGOUT.w, RECT_MODE_LOGOUT.h,
-             UiColors::BORDER, "LOGOUT", 2,
+             UiColors::BORDER, "LOGOUT", FONT_MD_B,
              state.pressedActionId == static_cast<int>(UiAction::Logout));
   drawButton(RECT_MODE_SYNC.x, RECT_MODE_SYNC.y, RECT_MODE_SYNC.w, RECT_MODE_SYNC.h,
-             UiColors::CYAN_DARK, "SYNC", 2,
+             UiColors::CYAN_DARK, "SYNC", FONT_MD_B,
              state.pressedActionId == static_cast<int>(UiAction::SyncNow));
 }
 
@@ -374,18 +384,11 @@ void DisplayUI::renderOrderQueue(const AppState& state) {
   auto list = state.ordersForActiveMode();
 
   if (list.empty()) {
-    gfx_->fillRoundRect(6, 36, SCREEN_W - 12, 88, 6, UiColors::CARD);
-    gfx_->drawRoundRect(6, 36, SCREEN_W - 12, 88, 6, UiColors::BORDER);
-    gfx_->setTextColor(UiColors::GREEN);
-    gfx_->setTextSize(2);
-    gfx_->setCursor(44, 62);
-    gfx_->print("NO OPEN ORDERS");
-    gfx_->setTextColor(UiColors::MUTED);
-    gfx_->setTextSize(1);
-    gfx_->setCursor(42, 90);
-    gfx_->print("Place orders on /portal or tap SYNC");
+    gfx_->fillRoundRect(6, 36, SCREEN_W - 12, 86, 8, UiColors::CARD);
+    gfx_->drawRoundRect(6, 36, SCREEN_W - 12, 86, 8, UiColors::BORDER);
+    drawCenteredText(6, 52, SCREEN_W - 12, 22, FONT_LG_B, UiColors::GREEN, "No Open Orders");
+    drawCenteredText(6, 82, SCREEN_W - 12, 18, FONT_SM, UiColors::MUTED, "Place orders on /portal or tap SYNC");
   } else {
-    // Draw all rows visible in the viewport at exact floating-point pixel offsets
     for (size_t i = 0; i < list.size(); ++i) {
       int16_t rowY = ORDER_LIST_START_Y + static_cast<int16_t>(roundf(static_cast<float>(i) * ORDER_ROW_PITCH - state.queueScrollPx));
       if (rowY + ORDER_ROW_H <= ORDER_VIEWPORT_TOP - 2 || rowY >= ORDER_VIEWPORT_BOTTOM + 2) {
@@ -398,31 +401,23 @@ void DisplayUI::renderOrderQueue(const AppState& state) {
       const int16_t rw = 300;
       const int16_t rh = ORDER_ROW_H;
 
-      gfx_->fillRoundRect(rx, rowY, rw, rh, 5, pressed ? UiColors::CARD_PRESSED : UiColors::CARD);
-      gfx_->drawRoundRect(rx, rowY, rw, rh, 5,
+      gfx_->fillRoundRect(rx, rowY, rw, rh, 6, pressed ? UiColors::CARD_PRESSED : UiColors::CARD);
+      gfx_->drawRoundRect(rx, rowY, rw, rh, 6,
                           pressed ? UiColors::CYAN : (o->pickingActive ? UiColors::CYAN : UiColors::BORDER));
-      gfx_->fillRoundRect(rx + 2, rowY + 3, 5, rh - 6, 2, categoryColor(o->category));
+      gfx_->fillRoundRect(rx + 2, rowY + 4, 5, rh - 8, 2, categoryColor(o->category));
 
-      gfx_->setTextColor(UiColors::TEXT);
-      gfx_->setTextSize(2);
-      gfx_->setCursor(rx + 14, rowY + 7);
-      gfx_->print(truncateText(o->orderNumber, 10));
+      drawText(rx + 14, rowY + 20, FONT_MD_B, UiColors::TEXT,
+               truncateToWidth(o->orderNumber, FONT_MD_B, 114));
 
-      gfx_->setTextColor(categoryColor(o->category));
-      gfx_->setTextSize(1);
-      gfx_->setCursor(rx + 144, rowY + 11);
       String catUpper = o->category;
       catUpper.toUpperCase();
-      gfx_->print(truncateText(catUpper, 9));
+      drawText(rx + 132, rowY + 19, FONT_XS, categoryColor(o->category),
+               truncateToWidth(catUpper, FONT_XS, 76));
 
-      gfx_->setTextColor(UiColors::MUTED);
-      gfx_->setCursor(rx + 216, rowY + 11);
-      gfx_->printf("%d/%du", o->pickedQty, o->totalQty);
-
-      gfx_->setTextColor(UiColors::CYAN);
-      gfx_->setTextSize(2);
-      gfx_->setCursor(rx + 280, rowY + 7);
-      gfx_->print(">");
+      char qtyBuf[20];
+      snprintf(qtyBuf, sizeof(qtyBuf), "%d/%d u", o->pickedQty, o->totalQty);
+      drawRightText(rx + 272, rowY + 19, FONT_SM, UiColors::MUTED, qtyBuf);
+      drawText(rx + 282, rowY + 20, FONT_MD_B, UiColors::CYAN, ">");
     }
 
     // Smooth continuous right-edge scrollbar track + sliding cyan thumb
@@ -450,137 +445,100 @@ void DisplayUI::renderOrderQueue(const AppState& state) {
   gfx_->fillRect(0, ORDER_VIEWPORT_BOTTOM, SCREEN_W, SCREEN_H - ORDER_VIEWPORT_BOTTOM, UiColors::BG);
   gfx_->drawFastHLine(0, ORDER_VIEWPORT_BOTTOM, SCREEN_W, UiColors::BORDER);
 
-  drawButton(RECT_Q_MODE.x, RECT_Q_MODE.y, RECT_Q_MODE.w, RECT_Q_MODE.h, UiColors::BORDER, "MODE", 1,
+  drawButton(RECT_Q_MODE.x, RECT_Q_MODE.y, RECT_Q_MODE.w, RECT_Q_MODE.h, UiColors::BORDER, "MODE", FONT_SM_B,
              state.pressedActionId == static_cast<int>(UiAction::BackToMode));
-  drawButton(RECT_Q_PREV.x, RECT_Q_PREV.y, RECT_Q_PREV.w, RECT_Q_PREV.h, UiColors::BORDER, "^ UP", 1,
+  drawButton(RECT_Q_PREV.x, RECT_Q_PREV.y, RECT_Q_PREV.w, RECT_Q_PREV.h, UiColors::BORDER, "UP", FONT_SM_B,
              state.pressedActionId == static_cast<int>(UiAction::QueuePrev));
-  drawButton(RECT_Q_NEXT.x, RECT_Q_NEXT.y, RECT_Q_NEXT.w, RECT_Q_NEXT.h, UiColors::BORDER, "v DN", 1,
+  drawButton(RECT_Q_NEXT.x, RECT_Q_NEXT.y, RECT_Q_NEXT.w, RECT_Q_NEXT.h, UiColors::BORDER, "DOWN", FONT_SM_B,
              state.pressedActionId == static_cast<int>(UiAction::QueueNext));
-  drawButton(RECT_Q_SYNC.x, RECT_Q_SYNC.y, RECT_Q_SYNC.w, RECT_Q_SYNC.h, UiColors::CYAN_DARK, "SYNC", 1,
+  drawButton(RECT_Q_SYNC.x, RECT_Q_SYNC.y, RECT_Q_SYNC.w, RECT_Q_SYNC.h, UiColors::CYAN_DARK, "SYNC", FONT_SM_B,
              state.pressedActionId == static_cast<int>(UiAction::SyncNow));
 }
 
 void DisplayUI::renderBinGate(const AppState& state) {
-  gfx_->fillRoundRect(6, 33, SCREEN_W - 12, 93, 6, UiColors::CARD);
-  gfx_->drawRoundRect(6, 33, SCREEN_W - 12, 93, 6, categoryColor(state.activeOrderCategory));
+  gfx_->fillRoundRect(6, 33, SCREEN_W - 12, 93, 8, UiColors::CARD);
+  gfx_->drawRoundRect(6, 33, SCREEN_W - 12, 93, 8, categoryColor(state.activeOrderCategory));
 
-  gfx_->setTextColor(UiColors::CYAN);
-  gfx_->setTextSize(2);
-  gfx_->setCursor(16, 42);
-  gfx_->print(state.activeOrderNumber);
+  drawText(16, 54, FONT_MD_B, UiColors::CYAN, state.activeOrderNumber);
 
-  gfx_->setTextColor(categoryColor(state.activeOrderCategory));
-  gfx_->setTextSize(1);
-  gfx_->setCursor(200, 46);
   String cat = state.activeOrderCategory;
   cat.toUpperCase();
-  gfx_->print(truncateText(cat, 12));
+  drawRightText(SCREEN_W - 16, 53, FONT_XS, categoryColor(state.activeOrderCategory), cat);
 
   bool resuming = !state.activeOrderBinsCsv.isEmpty();
-  gfx_->setTextColor(UiColors::TEXT);
-  gfx_->setTextSize(2);
-  gfx_->setCursor(16, 68);
-  gfx_->print(resuming ? "SCAN ORDER BIN QR" : "SCAN PACKING BIN");
+  drawText(16, 84, FONT_LG_B, UiColors::TEXT,
+           resuming ? "Scan Order Bin QR" : "Scan Packing Bin QR");
 
-  gfx_->setTextColor(UiColors::MUTED);
-  gfx_->setTextSize(1);
-  gfx_->setCursor(16, 98);
   String sub = resuming
-                   ? ("Existing: " + state.activeOrderBinsCsv)
+                   ? ("Existing bin: " + state.activeOrderBinsCsv)
                    : "Scan any free tote (PCK-BIN-001..020)";
-  gfx_->print(truncateText(sub, 44));
+  drawText(16, 108, FONT_SM, UiColors::MUTED, truncateToWidth(sub, FONT_SM, SCREEN_W - 32));
 
   drawButton(RECT_BIN_SCAN.x, RECT_BIN_SCAN.y, RECT_BIN_SCAN.w, RECT_BIN_SCAN.h,
-             UiColors::CYAN_DARK, "SCAN (~T.)", 2,
+             UiColors::CYAN_DARK, "SCAN (~T.)", FONT_MD_B,
              state.pressedActionId == static_cast<int>(UiAction::Scan));
   drawButton(RECT_BIN_BACK.x, RECT_BIN_BACK.y, RECT_BIN_BACK.w, RECT_BIN_BACK.h,
-             UiColors::BORDER, "BACK", 2,
+             UiColors::BORDER, "BACK", FONT_MD_B,
              state.pressedActionId == static_cast<int>(UiAction::BackToQueue));
 }
 
 void DisplayUI::renderPickRun(const AppState& state) {
-  gfx_->fillRoundRect(6, 33, SCREEN_W - 12, 93, 6, UiColors::CARD);
-  gfx_->drawRoundRect(6, 33, SCREEN_W - 12, 93, 6, categoryColor(state.activeOrderCategory));
+  gfx_->fillRoundRect(6, 33, SCREEN_W - 12, 93, 8, UiColors::CARD);
+  gfx_->drawRoundRect(6, 33, SCREEN_W - 12, 93, 8, categoryColor(state.activeOrderCategory));
 
   const PickTask* task = state.currentTask();
   if (!state.tasksLoadedForOrder || !task) {
-    gfx_->setTextColor(UiColors::CYAN);
-    gfx_->setTextSize(2);
-    gfx_->setCursor(24, 62);
-    gfx_->print("SYNCING ORDER...");
-    gfx_->setTextColor(UiColors::MUTED);
-    gfx_->setTextSize(1);
-    gfx_->setCursor(24, 88);
-    gfx_->print("Fetching walk-order lines from EduCloud");
+    drawCenteredText(6, 54, SCREEN_W - 12, 22, FONT_LG_B, UiColors::CYAN, "Syncing Order...");
+    drawCenteredText(6, 82, SCREEN_W - 12, 18, FONT_SM, UiColors::MUTED,
+                     "Fetching walk-order lines from EduCloud");
   } else if (state.pickStage == PickStage::Location) {
-    gfx_->fillRoundRect(14, 39, 134, 18, 4, UiColors::CYAN_DARK);
-    gfx_->setTextColor(UiColors::TEXT);
-    gfx_->setTextSize(1);
-    gfx_->setCursor(20, 44);
-    gfx_->print("STEP 1: SCAN LOC");
+    gfx_->fillRoundRect(14, 39, 126, 18, 4, UiColors::CYAN_DARK);
+    drawCenteredText(14, 39, 126, 18, FONT_XS, UiColors::TEXT, "STEP 1: SCAN LOC");
 
-    gfx_->setTextColor(UiColors::MUTED);
-    gfx_->setCursor(160, 44);
-    gfx_->print(truncateText("BIN " + state.activeOrderBinsCsv, 22));
+    drawRightText(SCREEN_W - 14, 52, FONT_XS, UiColors::MUTED,
+                  truncateToWidth("BIN " + state.activeOrderBinsCsv, FONT_XS, 152));
 
-    gfx_->setTextColor(UiColors::CYAN);
-    gfx_->setTextSize(3);
-    gfx_->setCursor(14, 63);
-    gfx_->print(truncateText(task->location, 12));
+    drawText(14, 83, FONT_XL_B, UiColors::CYAN, truncateToWidth(task->location, FONT_XL_B, 165));
 
-    gfx_->setTextColor(UiColors::TEXT);
-    gfx_->setTextSize(1);
-    gfx_->setCursor(14, 96);
-    gfx_->print(truncateText(task->name, 34));
+    char qtyBuf[24];
+    snprintf(qtyBuf, sizeof(qtyBuf), "QTY %d/%d", task->qtyPicked, task->qtyReq);
+    drawRightText(SCREEN_W - 14, 82, FONT_LG_B, UiColors::TEXT, qtyBuf);
 
-    gfx_->setTextColor(UiColors::MUTED);
-    gfx_->setCursor(14, 110);
-    gfx_->printf("SKU: %s  |  QTY %d/%d", task->sku.c_str(), task->qtyPicked, task->qtyReq);
+    drawText(14, 102, FONT_SM_B, UiColors::TEXT, truncateToWidth(task->name, FONT_SM_B, SCREEN_W - 28));
+    drawText(14, 118, FONT_XS, UiColors::MUTED, "SKU: " + task->sku);
   } else {
     gfx_->fillRoundRect(14, 39, 118, 18, 4, UiColors::GREEN);
-    gfx_->setTextColor(UiColors::BG);
-    gfx_->setTextSize(1);
-    gfx_->setCursor(20, 44);
-    gfx_->print("LOC OK " + truncateText(task->location, 10));
+    drawCenteredText(14, 39, 118, 18, FONT_XS, UiColors::BG,
+                     truncateToWidth("LOC " + task->location, FONT_XS, 110));
 
-    gfx_->setTextColor(UiColors::CYAN);
-    gfx_->setCursor(142, 44);
-    gfx_->print("STEP 2: SCAN PACK");
+    drawRightText(SCREEN_W - 14, 52, FONT_XS, UiColors::CYAN, "STEP 2: SCAN PACK");
 
-    gfx_->setTextColor(UiColors::TEXT);
-    gfx_->setTextSize(2);
-    gfx_->setCursor(14, 63);
-    gfx_->print(truncateText(task->name, 23));
+    drawText(14, 78, FONT_MD_B, UiColors::TEXT, truncateToWidth(task->name, FONT_MD_B, SCREEN_W - 28));
+    drawText(14, 98, FONT_SM, UiColors::MUTED, "SKU/GS1: " + truncateToWidth(task->sku, FONT_SM, 120));
 
-    gfx_->setTextColor(UiColors::MUTED);
-    gfx_->setTextSize(1);
-    gfx_->setCursor(14, 92);
-    gfx_->print("SKU/GS1: " + truncateText(task->sku, 16));
+    char qtyBuf[24];
+    snprintf(qtyBuf, sizeof(qtyBuf), "QTY %d/%d", task->qtyPicked, task->qtyReq);
+    drawRightText(SCREEN_W - 14, 100, FONT_LG_B, UiColors::TEXT, qtyBuf);
 
-    gfx_->setTextColor(UiColors::TEXT);
-    gfx_->setTextSize(2);
-    gfx_->setCursor(208, 86);
-    gfx_->printf("QTY %d/%d", task->qtyPicked, task->qtyReq);
-
-    const int16_t barX = 14, barY = 112, barW = 292, barH = 7;
-    gfx_->fillRoundRect(barX, barY, barW, barH, 3, UiColors::BG);
+    const int16_t barX = 14, barY = 111, barW = 292, barH = 8;
+    gfx_->fillRoundRect(barX, barY, barW, barH, 4, UiColors::BG);
     if (task->qtyReq > 0 && task->qtyPicked > 0) {
       int16_t fillW = static_cast<int16_t>((static_cast<int32_t>(barW) * task->qtyPicked) / task->qtyReq);
       if (fillW > barW) fillW = barW;
-      gfx_->fillRoundRect(barX, barY, fillW, barH, 3, UiColors::GREEN);
+      gfx_->fillRoundRect(barX, barY, fillW, barH, 4, UiColors::GREEN);
     }
   }
 
   drawButton(RECT_PICK_SCAN.x, RECT_PICK_SCAN.y, RECT_PICK_SCAN.w, RECT_PICK_SCAN.h,
-             UiColors::CYAN_DARK, "SCAN", 2,
+             UiColors::CYAN_DARK, "SCAN", FONT_MD_B,
              state.pressedActionId == static_cast<int>(UiAction::Scan));
   drawButton(RECT_PICK_EMPTY.x, RECT_PICK_EMPTY.y, RECT_PICK_EMPTY.w, RECT_PICK_EMPTY.h,
              state.emptyConfirmArmed ? UiColors::RED : UiColors::AMBER_DARK,
              state.emptyConfirmArmed ? "CONFIRM?" : "EMPTY",
-             state.emptyConfirmArmed ? 1 : 2,
+             state.emptyConfirmArmed ? FONT_SM_B : FONT_MD_B,
              state.pressedActionId == static_cast<int>(UiAction::Empty));
   drawButton(RECT_PICK_STOP.x, RECT_PICK_STOP.y, RECT_PICK_STOP.w, RECT_PICK_STOP.h,
-             UiColors::BORDER, "STOP", 2,
+             UiColors::BORDER, "STOP", FONT_MD_B,
              state.pressedActionId == static_cast<int>(UiAction::StopOrder));
 }
 
@@ -602,9 +560,9 @@ void DisplayUI::renderFrameToCanvas(const AppState& state, uint32_t nowMs) {
       centerLabel = state.activeOrderNumber;
       break;
     case ScreenMode::PickRun:
-      centerLabel = state.activeOrderNumber + " " +
+      centerLabel = state.activeOrderNumber + " (" +
                     String(state.currentTaskIndex + 1) + "/" +
-                    String(max(1, static_cast<int>(state.tasks.size())));
+                    String(max(1, static_cast<int>(state.tasks.size()))) + ")";
       break;
   }
 
@@ -620,15 +578,12 @@ void DisplayUI::renderFrameToCanvas(const AppState& state, uint32_t nowMs) {
   drawHeader(state, nowMs, centerLabel);
 
   if (state.feedback.active && nowMs < state.feedback.expiresAtMs) {
-    gfx_->fillRoundRect(10, 34, SCREEN_W - 20, 44, 6, state.feedback.bgColor);
-    gfx_->drawRoundRect(10, 34, SCREEN_W - 20, 44, 6, UiColors::TEXT);
-    gfx_->setTextColor(UiColors::TEXT);
-    gfx_->setTextSize(2);
-    gfx_->setCursor(18, 40);
-    gfx_->print(truncateText(state.feedback.title, 23));
-    gfx_->setTextSize(1);
-    gfx_->setCursor(18, 62);
-    gfx_->print(truncateText(state.feedback.detail, 44));
+    gfx_->fillRoundRect(10, 34, SCREEN_W - 20, 46, 8, state.feedback.bgColor);
+    gfx_->drawRoundRect(10, 34, SCREEN_W - 20, 46, 8, UiColors::TEXT);
+    drawText(18, 54, FONT_MD_B, UiColors::TEXT,
+             truncateToWidth(state.feedback.title, FONT_MD_B, SCREEN_W - 36));
+    drawText(18, 72, FONT_SM, UiColors::TEXT,
+             truncateToWidth(state.feedback.detail, FONT_SM, SCREEN_W - 36));
   }
 }
 
