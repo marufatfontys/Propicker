@@ -12,6 +12,7 @@ Full-stack **ProGlove-inspired wearable pharmacy order-picking system** built fo
   - **Completed Picks & Recall Audit** (expandable GS1 serialized pack GTIN/batch/expiry/serial trail + Shift/Dead-Zone Scan Audit Log with CSV export)
   - **Stock & Bin Pool Tracking** (low-stock & expired alerts, `+25` restock, 20 packing bins with 2-hour cooldown & early release)
   - **Demo / Mock Mode** + live ESP32 wristband heartbeat & dead-zone indicator
+- [`/docs`](docs/) — Fontys ICT LO2 documentation folder (`01_LO2_Analysis_PharmaPick_Maruf_Ahmed.docx`, `02_LO2_Advice_PharmaPick_Maruf_Ahmed.docx`, Markdown sources, and future Design/Realisation/Evaluation deliverables).
 
 ## End-to-End Architecture
 
